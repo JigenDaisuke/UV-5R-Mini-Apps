@@ -1,0 +1,33 @@
+name: Problem with an app
+description: An app does not work, or does something wrong.
+title: "APP NAME: "
+body:
+  - type: input
+    id: app
+    attributes:
+      label: App
+      description: Its name as the Apps page shows it. One app for each issue.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: App version
+  - type: dropdown
+    id: radio
+    attributes:
+      label: Radio
+      description: ABOUT on the radio, or the Radio page, says which.
+      options: ["NRF (stock V0.26, V0.27)", "NRFB (stock V0.04, V0.05)", "I don't know"]
+    validations: { required: true }
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      placeholder: 1.0.28
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected and what the radio did. A photo of the screen helps.
+    validations: { required: true }
