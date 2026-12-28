@@ -1,7 +1,7 @@
-// SSTV: Robot 36 and PD120 pictures (the ISS on 437.550 or 145.800 MHz) through the receive-audio wire (docs/RX-WIRE.md of the firmware), on the display and over Bluetooth LE
+// SSTV: Robot 36 and PD120 pictures (the ISS on 437.550 or 145.800 MHz) from the DAC's output (sstv_dac.h) or the receive-audio wire (docs/RX-WIRE.md of the firmware), on the display and over Bluetooth LE
 // to a phone (docs/). It only receives: nothing here can key the transmitter.
 //
-// The wire's 24 kHz samples come through the IO feature into a ring and go through sstv_core.c; sstv_link.c makes frames and the
+// The 24 kHz samples come into a ring and go through sstv_core.c; sstv_link.c makes frames and the
 // display's rows, sstv_ble.c sends them. The ring is emptied first in every tick; the display gets one row of the picture or one line
 // of text a tick, and a picture row that finds the last one still waiting is left out. A sample never is.
 //
@@ -9,6 +9,8 @@
 // there, for the Doppler shift; a picture under way goes on. Six digits type a frequency in kHz; EXIT while typing drops it. MENU switches the BK4819's receive filters between as they were (STD) and off (FLAT), as in TNC WIRE. # switches what the
 // phone gets, 128 or 320 points a row; a picture under way ends there. A/B shows how the app keeps up. * clears,
 // with the A/B line only the counters.
+// A/B a second time shows the input and its level. There MENU changes between the DAC's output and PC6, the wire, # between two ways to
+// let go of the DAC, V/M turns the receiver's sound down by 6, 12 and 18 dB. These are kept.
 // The display stays lit while the app is open.
 //
 // Built with the App builder from sstv.app.txt (mkapp.py) against the system's sources.
@@ -18,10 +20,10 @@
 #include "bt/bt.h"
 #include "driver/bk4819.h"
 #include "sstv_ble.h"
+#include "sstv_dac.h"
 #include "sstv_link.h"
-#include "wirecheck.h"
 
-#define APP_VERSION "1.3"
+#define APP_VERSION "1.4"
 #define APP_NEEDS "BT_Raw"           // the rest of what the site shows is in manifest.json
 
 #define RING     4096u               // 170 ms of the wire's samples
@@ -33,7 +35,7 @@
 #define OFF_MAX  1500                // 437.550 MHz from the ISS is up to 10 kHz off
 #define F_MIN    13000000u           // what can be typed
 #define F_MAX    52000000u
-#define KEEP_KEY 0x53533031u         // "SS01": the layout of Keep_t
+#define KEEP_KEY 0x53533032u         // "SS02": the layout of Keep_t
 #define TOP      11u                 // the picture on the display: under the title
 #define TEXT_Y   111u                // and two lines of text below it, 9 rows apart
 
@@ -43,6 +45,7 @@ static const uint8_t SRC_NEXT[SRC_N] = { SRC_VFO, SRC_TYPED, SRC_ISS_U, SRC_ISS_
 
 typedef struct {                     // what the app keeps between openings
 	uint8_t  src, flat, format;
+	uint8_t  pc6, way, down;         // the input: the wire, not the DAC's output; how that is let go of; turned down, 6 dB each
 	uint32_t typed;                  // 10 Hz units, 0: none yet
 } Keep_t;
 
@@ -66,8 +69,14 @@ static Keep_t   s_keep;
 static bool     s_dirty;             // s_keep is not saved yet (a save is refused within 5 s of the last)
 static uint32_t s_freq, s_rd;        // s_freq: without s_off
 static int32_t  s_off;               // tuned away from it, 10 Hz units; not saved
-static uint16_t s_keep2b;
-static bool     s_claimed, s_stream, s_listen, s_diag;
+static uint16_t s_keep2b, s_keep48;
+static bool     s_claimed, s_stream, s_listen, s_dac_ok;
+static uint8_t  s_diag;              // 1: how it keeps up, 2: the input's level
+// the level in the converter's steps, 0 to 1023: this second's sums from 432, and the last second's
+static int32_t  s_lv_sum;
+static uint64_t s_lv_sq;
+static uint32_t s_lv_n;
+static uint16_t s_lv_lo, s_lv_hi, s_rest, s_rms, s_lo, s_hi;
 static const char *s_why, *s_note;
 static char     s_entry[7];
 static uint8_t  s_entry_n;
@@ -130,9 +139,17 @@ static void keep(void)               // at 128 points a picture is kept and sent
 /* ------------------------------------------------------------------ the receiver */
 static bool typable(uint32_t f) { return f >= F_MIN && f <= F_MAX; }
 
+static void gain(void)               // REG_48 bits 10-11: 0, -6, -12, -18 dB
+{
+	unsigned g = (s_keep48 >> 10 & 3u) + s_keep.down;
+
+	BK4819_WriteRegister(0x48, (uint16_t)((s_keep48 & ~0x0C00u) | (g > 3u ? 3u : g) << 10));
+}
+
 static void filters(void)            // REG_2B bits 10, 9, 8: receive high-pass, low-pass, de-emphasis off
 {
 	BK4819_WriteRegister(0x2B, s_keep.flat ? (uint16_t)(s_keep2b | 0x0700u) : s_keep2b);
+	gain();
 }
 
 static void listen_at(void)
@@ -189,6 +206,86 @@ static void digit(int d)             // the sixth makes a frequency in kHz
 	save();
 }
 
+/* ------------------------------------------------------------------ the input */
+static void level_clear(void)
+{
+	s_lv_sum = 0;
+	s_lv_sq = 0;
+	s_lv_n = 0;
+	s_lv_lo = 1023;
+	s_lv_hi = 0;
+}
+
+static void level(const int16_t *x, unsigned n)
+{
+	for (unsigned i = 0; i < n; i++) {
+		int32_t v = x[i] / 16 + 512, d = v - 432;
+		s_lv_sum += d;
+		s_lv_sq += (uint32_t)(d * d);
+		if (v < s_lv_lo) s_lv_lo = (uint16_t)v;
+		if (v > s_lv_hi) s_lv_hi = (uint16_t)v;
+	}
+	s_lv_n += n;
+}
+
+static void level_done(void)             // once a second
+{
+	int32_t mean;
+	uint32_t var, r = 0;
+
+	if (s_lv_n) {
+		mean = s_lv_sum / (int32_t)s_lv_n;
+		var = (uint32_t)(s_lv_sq / s_lv_n) - (uint32_t)(mean * mean);
+		while ((r + 1u) * (r + 1u) <= var && r < 1023u)
+			r++;
+		s_rest = (uint16_t)(432 + mean);
+		s_rms = (uint16_t)r;
+		s_lo = s_lv_lo;
+		s_hi = s_lv_hi;
+	}
+	level_clear();
+}
+
+static void input_stop(void)
+{
+	if (!s_keep.pc6)
+		dac_stop();
+	else {
+		s_io->analog_stop();
+		if (s_claimed)
+			s_io->pin_release(PIN_WIRE);
+		s_claimed = false;
+	}
+	s_stream = false;
+}
+
+static void input_start(void)
+{
+	for (unsigned i = 0; i < RING; i++)
+		s_m->ring[i] = EMPTY;
+	s_rd = 0;
+	s_filling = false;
+	s_rest = s_rms = s_lo = s_hi = 0;
+	level_clear();
+	if (s_keep.pc6) {
+		s_claimed = s_io->pin_claim(PIN_WIRE, IO_MODE_IN);
+		s_stream = s_claimed && s_io->analog_stream(PIN_WIRE, WIRE_RATE, s_m->ring, RING);
+	} else
+		s_stream = s_dac_ok && dac_start(s_m->ring, RING);
+	s_why = s_stream ? 0 : s_keep.pc6 ? "WIRE BUSY" : "NO DAC";
+	s_t = SYSTEM_Raw();
+}
+
+static void input_change(void)           // a picture under way ends
+{
+	input_stop();
+	SSTV_Stop(&s_m->rx);
+	decoder(s_m->link.id);
+	s_keep.pc6 = !s_keep.pc6;
+	input_start();
+	save();
+}
+
 /* ------------------------------------------------------------------ opening and leaving */
 static void enter(void)
 {
@@ -200,7 +297,8 @@ static void enter(void)
 
 	uint32_t size = sizeof *s_m;
 
-	s_claimed = s_stream = s_listen = s_diag = s_dirty = s_row = false;
+	s_claimed = s_stream = s_listen = s_dac_ok = s_dirty = s_row = false;
+	s_diag = 0;
 	s_why = s_note = 0;
 	s_entry_n = s_cpu = 0;
 	s_rd = s_ovr = s_left = s_gap = s_work = s_draw = s_busy = s_got = s_rate = s_low = 0;
@@ -210,9 +308,11 @@ static void enter(void)
 	s_wipe = true;
 	s_st = st && st->size >= sizeof(StorageFeature_t) ? st : 0;
 	if (!s_st || s_st->load(KEEP_KEY, &s_keep, sizeof s_keep) != sizeof s_keep || s_keep.src >= SRC_N || s_keep.format > SSTV_F_PACK
+	    || s_keep.pc6 > 1u || s_keep.way >= DAC_WAYS || s_keep.down > 3u
 	    || (s_keep.typed && !typable(s_keep.typed)) || (s_keep.src == SRC_TYPED && !s_keep.typed)) {
 		memset(&s_keep, 0, sizeof s_keep);
 		s_keep.src = SRC_ISS_U;
+		s_keep.way = DAC_BEST;
 	}
 	if (s_keep.format == SSTV_F_PD)      // 320 points, saved by 1.1 or older
 		s_keep.format = SSTV_F_PACK;
@@ -229,35 +329,30 @@ static void enter(void)
 		return;
 	}
 	memset(s_m, 0, size);
-	for (unsigned i = 0; i < RING; i++)
-		s_m->ring[i] = EMPTY;
+	s_dac_way = s_keep.way;
+	s_dac_ok = dac_ready();              // before Bluetooth
 	decoder((uint8_t)SYSTEM_Raw());      // an id the phone has not just seen: it would go on with that picture
-	wc_look(true);                       // it says so if the wire is not there; before Bluetooth and the samples
 	(void)BLE_Start();                   // before the samples run: it takes a while. Without it the display still works
 	keep();
 
 	RADIO_ProbeBegin();
 	s_keep2b = BK4819_ReadRegister(0x2B);
+	s_keep48 = BK4819_ReadRegister(0x48);
 	s_listen = true;
 	tune();
-	s_claimed = s_io->pin_claim(PIN_WIRE, IO_MODE_IN);
-	s_stream = s_claimed && s_io->analog_stream(PIN_WIRE, WIRE_RATE, s_m->ring, RING);
-	if (!s_stream)
-		s_why = "WIRE BUSY";
-	s_t = s_cpu_t = SYSTEM_Raw();
+	input_start();
+	s_cpu_t = SYSTEM_Raw();
 }
 
 static void leave(void)
 {
 	if (s_dirty)
 		save();
-	if (s_io) {
-		s_io->analog_stop();
-		if (s_claimed)
-			s_io->pin_release(PIN_WIRE);
-	}
+	if (s_io && s_m)
+		input_stop();
 	if (s_listen) {
 		BK4819_WriteRegister(0x2B, s_keep2b);
+		BK4819_WriteRegister(0x48, s_keep48);
 		RADIO_ProbeEnd();
 	}
 	if (s_in)
@@ -275,6 +370,14 @@ static void leave(void)
 /* ------------------------------------------------------------------ keys */
 static void format(void)
 {
+	if (s_diag == 2u) {
+		if (s_dac_on) {
+			dac_next();
+			s_keep.way = s_dac_way;
+			save();
+		}
+		return;
+	}
 	s_keep.format = s_keep.format == SSTV_F_PACK ? SSTV_F_RGB565 : SSTV_F_PACK;
 	keep();
 	decoder(s_m->link.id);
@@ -297,7 +400,13 @@ static AppsResult_t key(KEY_Code_t k)
 		digit(d);
 	else if (k == KEY_UP || k == KEY_DOWN)
 		step(k == KEY_UP ? OFF_STEP : -OFF_STEP);
-	else if (k == KEY_VM) {
+	else if (k == KEY_MENU && s_diag == 2u)
+		input_change();
+	else if (k == KEY_VM && s_diag == 2u) {
+		s_keep.down = (uint8_t)((s_keep.down + 1u) & 3u);
+		gain();
+		save();
+	} else if (k == KEY_VM) {
 		s_keep.src = SRC_NEXT[s_keep.src];
 		if (s_keep.src == SRC_TYPED && !s_keep.typed)
 			s_keep.src = SRC_NEXT[SRC_TYPED];
@@ -308,7 +417,7 @@ static AppsResult_t key(KEY_Code_t k)
 		filters();
 		save();
 	} else if (k == KEY_AB)
-		s_diag = !s_diag;
+		s_diag = (uint8_t)((s_diag + 1u) % 3u);
 	else if (k == KEY_HASH && !s_in)     // a claimed # comes as edges
 		format();
 	else if (k == KEY_STAR) {
@@ -382,6 +491,8 @@ static void drain(void)
 			s_rd = (s_rd + 1u) % RING;
 		}
 		SSTV_Feed(&s_m->rx, x, n);
+		if (s_diag == 2u)
+			level(x, n);
 		if (n)
 			s_held = x[n - 1u];
 		got += n;
@@ -403,6 +514,7 @@ static void drain(void)
 		if (!s_low || s_rate < s_low)
 			s_low = s_rate;
 		s_busy = s_got = 0;
+		level_done();
 		s_cpu_t = now;
 	}
 }
@@ -459,6 +571,10 @@ static bool text(void)
 		for (unsigned i = s_entry_n; i < 6u; i++)
 			*o++ = '_';
 		Put(o, " KHZ");
+	} else if (s_diag == 2u)
+		{
+		o = s_keep.pc6 ? Put(b, "PC6") : PutInt(Put(b, "DAC"), s_dac_way + 1);
+		PutInt(Put(PutInt(Put(o, " REST "), s_rest), " RMS "), s_rms);
 	} else if (s_diag)
 		PutInt(Put(PutInt(Put(b, "S"), (int)s_rate), " MIN "), (int)s_low);
 	else {
@@ -478,7 +594,12 @@ static bool text(void)
 		return true;
 	if (s_note || s_why)
 		return line(1, s_why ? s_why : s_note, COLOR_WARN);
-	if (s_diag) {
+	if (s_diag == 2u) {
+		o = PutInt(Put(PutInt(Put(b, "L"), s_lo), " H"), s_hi);
+		o = PutInt(Put(o, " G-"), 6 * s_keep.down);
+		if (!s_keep.pc6)
+			PutInt(Put(o, " T"), (int)(s_dac_turns % 100u));
+	} else if (s_diag) {
 		o = PutInt(Put(b, "C"), s_cpu);
 		o = PutInt(Put(o, " W"), (int)s_work);
 		o = PutInt(Put(o, " G"), (int)s_gap);
@@ -517,7 +638,7 @@ static AppsResult_t tick(bool full)
 	uint32_t t;
 
 	if (full) {
-		Clear("SSTV", s_wc == WC_NONE ? "NO WIRE?" : APP_VERSION);
+		Clear("SSTV", APP_VERSION);
 		if (s_m)
 			memset(s_m->shown, 0, sizeof s_m->shown);
 	}
@@ -531,6 +652,8 @@ static AppsResult_t tick(bool full)
 	if (s_light)
 		s_light->backlight(true);        // the system's timer turns it off behind our back: on again
 	hash_edges();
+	if (!s_keep.pc6)
+		dac_tick();
 	if (s_stream)
 		drain();
 	phone();
@@ -545,4 +668,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("SSTV", enter, key, tick, leave,
-            "SSTV PICTURES BY\nTHE RX WIRE, TO THE\nPHONE BY BLUETOOTH\nV/M: ISS 437, 145,\n  VFO, TYPED\nUP/DOWN: 2.5 KHZ\n6 DIGITS: KHZ\nMENU: FILTERS\n#: PHONE 128/320\nA/B: HOW IT KEEPS UP\n*: CLEAR, A/B: COUNTS\nRECEIVES ONLY");
+            "SSTV PICTURES, TO THE\nPHONE BY BLUETOOTH\nV/M: ISS 437, 145,\n  VFO, TYPED\nUP/DOWN: 2.5 KHZ\n6 DIGITS: KHZ\nMENU: FILTERS\n#: PHONE 128/320\nA/B: HOW IT KEEPS UP\nA/B TWICE: INPUT\n  MENU: DAC, WIRE\n  #: WAY  V/M: DB\n*: CLEAR\nRECEIVES ONLY");

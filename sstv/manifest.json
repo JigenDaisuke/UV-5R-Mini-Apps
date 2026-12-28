@@ -1,15 +1,13 @@
 {
   "name": "SSTV",
   "title": "SSTV",
-  "version": "1.3",
+  "version": "1.4",
   "author": "@ok1cdj",
   "category": "Digital",
   "system": "1.0.22",
-  "description": "Receives SSTV pictures (Robot 36, PD120), as sent by the ISS, and shows them on the display. A [web page](https://uv5r-sstv.ok1cdj.com/) takes them over Bluetooth and keeps them. Keys: V/M ISS 437.550, ISS 145.800, VFO or typed frequency, UP/DOWN tune by 2.5 kHz for the Doppler shift, six digits a frequency in kHz.",
-  "sources": ["sstv.c", "sstv_ble.c", "sstv_ble.h", "sstv_core.c", "sstv_core.h", "sstv_link.c", "sstv_link.h", "sstv_proto.h", "wirecheck.h"],
+  "description": "NO HARDWARE MODIFICATION NEEDED: nothing to solder, the radio stays closed. Receives SSTV pictures (Robot 36, PD120), as sent by the ISS, and shows them on the display. A [web page](https://uv5r-sstv.ok1cdj.com/) takes them over Bluetooth and keeps them. The receive-audio wire can be used too. Keys: V/M ISS 437.550, ISS 145.800, VFO or typed frequency, UP/DOWN tune by 2.5 kHz for the Doppler shift, six digits a frequency in kHz.",
+  "sources": ["sstv.c", "sstv_ble.c", "sstv_ble.h", "sstv_dac.h", "sstv_core.c", "sstv_core.h", "sstv_link.c", "sstv_link.h", "sstv_proto.h"],
   "picture": "sstv.png",
-  "mod": "the receive-audio wire to PC6, soldered inside the radio (docs/RX-WIRE.md of the firmware); without it nothing is received",
-  "modTried": "OK1CDJ on one NRFB radio, 2026-12-24",
-  "warning": "Beta. Tried on one radio with a signal from an IC-705, not yet on a pass of the ISS.",
-  "news": "The title says NO WIRE? when the radio does not seem to have the receive-audio wire this app needs."
+  "warning": "Beta. Without the wire tried on two NRFB radios with a signal from an IC-705, not yet on an NRF radio nor on a pass of the ISS.",
+  "news": "NO HARDWARE MODIFICATION NEEDED ANY MORE: works without the soldered wire. The sound is read from the output of the processor's DAC, as cvhviz found in Bandit. A/B twice shows the input and its level."
 }
