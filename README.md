@@ -28,6 +28,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
+| [MORSE KOCH](koch) | learn Morse by ear in guided lessons (Koch method) | Tools |
 | [NEAR RPTRS](nearby) | Find and scan nearby FM repeaters with Bluetooth and the [Android companion](https://mini5r.repeater-scores.app/#phone). | Listen |
 | [NIGHT VISION](nightvision) | black background and crisp green text, with 100% active and 15% standby screen backlight; not optical night vision | Tools |
 | [NZ RPTRS](nzrptrs) | New Zealand repeaters, Auckland first: UP/DOWN step through them, each step tunes live with shift and tone | Tools |
