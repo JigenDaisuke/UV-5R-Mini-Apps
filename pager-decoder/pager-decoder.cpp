@@ -1,8 +1,8 @@
 // PAGER: POCSAG (512, 1200, 2400 bits/s) and FLEX (1600, 3200, 6400 bits/s), receive only.
 //
 // Two ways in. POCSAG comes through the radio chip's own FSK modem (BK4819, FD6818): no wire, nothing to solder. The chip waits for the
-// preamble and hands over the bits after it; pager-decoder.hpp finds the sync word and the batches in them. FLEX needs the
-// receive-audio wire (PC6, pin 34; the system's sampler, WIRE_Start), and with it POCSAG can come that way too (key 1).
+// preamble and hands over the bits after it; pager-decoder.hpp finds the sync word and the batches in them. FLEX uses the
+// system receive-audio input, and with it POCSAG can come that way too (key 1).
 //
 // On the radio:  MENU listens on the side's frequency (again: stops)     UP / DOWN tune (stopped: pages)
 //                1 both, 2 POCSAG only, 3 FLEX only                     4 / 6 older, newer page
@@ -24,7 +24,7 @@ extern "C" {                                             // the chip's header ha
 #include "wirecheck.h"
 #include "pager-decoder.hpp"
 
-#define APP_VERSION "0.7"
+#define APP_VERSION "0.9"
 #define APP_MODES "POCSAG,FLEX"                          // MODULATION offers both (system 1.0.16): gAppModeIdx says which
 #define APP_NEEDS "SYS_Feature"                          // 1.0.22
 
@@ -32,6 +32,11 @@ extern "C" {
 void *malloc(size_t n);
 void free(void *p);
 }
+
+#ifndef SYS_FEATURE_RX_AUDIO
+#define APP_RxStart WIRE_Start
+#define APP_RxInternal() false
+#endif
 
 #define CHIP_FLAGS  (BK4819_INT_FSK_SYNC | BK4819_INT_FSK_FULL | BK4819_INT_FSK_RX_DONE)
 static Pager   *s_pager;
@@ -368,9 +373,9 @@ static void start(uint32_t f)
 	if (!s_pager)
 		return;
 	s_pager->init();
-	s_wire = s_mode == 1u ? false : WIRE_Start(tap);    // POCSAG alone uses the chip's modem alone
+	s_wire = s_mode == 1u ? false : APP_RxStart(tap);    // POCSAG alone uses the chip's modem alone
 	listen(f);
-	if (s_mode == 2u && !s_wire) {                       // FLEX has no path without the wire
+	if (s_mode == 2u && !s_wire) {                       // FLEX needs audio
 		quiet();
 		s_no_path = true;
 		s_row = 0;
@@ -467,15 +472,15 @@ static void vm_start(void)
 	s_chip_syncs = 0;
 	s_last_ms = ms();
 	s_regs_ms = ms();
-	s_wire = s_mode == 1u ? false : WIRE_Start(tap);
+	s_wire = s_mode == 1u ? false : APP_RxStart(tap);
 	listen(APP_Vfo()->freq);
 	if (s_mode == 1u)
 		chip_arm();
-	if (!s_wire && s_mode == 2u) {                       // FLEX has no path without the wire
+	if (!s_wire && s_mode == 2u) {                       // FLEX needs audio
 		chip_off();
 		free(s_pager);
 		s_pager = 0;
-		APP_ModeSay("FLEX NEEDS THE WIRE", COLOR_WARN);
+		APP_ModeSay("RX AUDIO BUSY", COLOR_WARN);
 		RADIO_Apply();
 		return;
 	}
@@ -519,9 +524,11 @@ static void draw_row(void)
 		char *o = fq(b, s_run ? s_freq : APP_Vfo()->freq);
 		o = Put(o, s_run ? " RX" : " ST");
 		if (s_mode == 1u)
-			Put(o, " POC");
+			Put(o, " POC CHIP");
 		else if (s_mode == 2u)
-			Put(o, " FLX");
+			Put(o, APP_RxInternal() ? " FLX INT" : " FLX WIRE");
+		else
+			Put(o, s_run && !s_wire ? " POC ONLY" : APP_RxInternal() ? " P+F INT" : " P+F WIRE");
 		color = s_run ? COLOR_RX : COLOR_DIM;
 		break;
 	}
@@ -530,7 +537,7 @@ static void draw_row(void)
 			PutInt(Put(b, "CAP "), (int)pg->cap);
 			color = COLOR_TEXT;
 		} else if (s_no_path && s_mode == 2u) {
-			Put(b, "FLEX NEEDS THE WIRE");
+			Put(b, "RX AUDIO BUSY");
 			color = COLOR_WARN;
 		} else {
 			Put(b, s_run ? "WAITING FOR PAGES" : "MENU: LISTEN");
@@ -597,10 +604,10 @@ static void draw_row(void)
 
 static AppsResult_t tick(bool full)
 {
-	if (wc_tick(!s_on && s_mode != 1u))
+	if (wc_tick(!s_on && s_mode != 1u && !APP_RxInternal()))
 		full = true;
 	if (full) {
-		Clear("PAGER", s_mode == 1u ? "RX ONLY" : wc_title());
+		Clear("PAGER", s_mode == 1u ? "RX ONLY" : APP_RxInternal() ? "INTERNAL" : wc_title());
 		s_row = 0;
 	}
 	if (s_run && s_pager && !s_vmode) {
@@ -633,7 +640,7 @@ static AppsResult_t tick(bool full)
 static AppsResult_t key(KEY_Code_t k)
 {
 	if (k != KEY_ACT_EXIT)
-		wc_look(!s_on && s_mode != 1u);
+		wc_look(!s_on && s_mode != 1u && !APP_RxInternal());
 	if (k == KEY_ACT_EXIT) {
 		if (s_run)
 			stop();
@@ -806,4 +813,4 @@ static void leave(void)
 }
 
 USER_APP_RX("PAGER", enter, key, tick, leave,
-            "POCSAG AND FLEX\nMENU  LISTEN/STOP\nUP/DN  TUNE/PAGE\n4 6  PAGE\n1  BOTH BY WIRE\n2  POCSAG\n3  FLEX\n7  RATE\n#  CLEAR\nEXIT  STOP/LEAVE\nFLEX NEEDS THE WIRE");
+            "POCSAG AND FLEX\nMENU  LISTEN/STOP\nUP/DN  TUNE/PAGE\n4 6  PAGE\n1  BOTH BY RX AUDIO\n2  POCSAG\n3  FLEX\n7  RATE\n#  CLEAR\nEXIT  STOP/LEAVE");

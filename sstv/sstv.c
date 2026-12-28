@@ -1,4 +1,4 @@
-// SSTV: Robot 36 and PD120 pictures (the ISS on 437.550 or 145.800 MHz) through the receive-audio wire (docs/RX-WIRE.md of the firmware), on the display and over Bluetooth LE
+// SSTV: Robot 36 and PD120 pictures (the ISS on 437.550 or 145.800 MHz) through the selected audio input (docs/RX-WIRE.md of the firmware), on the display and over Bluetooth LE
 // to a phone (docs/). It only receives: nothing here can key the transmitter.
 //
 // The wire's 24 kHz samples come through the IO feature into a ring and go through sstv_core.c; sstv_link.c makes frames and the
@@ -20,8 +20,11 @@
 #include "sstv_ble.h"
 #include "sstv_link.h"
 #include "wirecheck.h"
+#ifndef SYS_FEATURE_RX_AUDIO
+#define APP_RxInternal() false
+#endif
 
-#define APP_VERSION "1.3"
+#define APP_VERSION "1.5"
 #define APP_NEEDS "BT_Raw"           // the rest of what the site shows is in manifest.json
 
 #define RING     4096u               // 170 ms of the wire's samples
@@ -232,7 +235,7 @@ static void enter(void)
 	for (unsigned i = 0; i < RING; i++)
 		s_m->ring[i] = EMPTY;
 	decoder((uint8_t)SYSTEM_Raw());      // an id the phone has not just seen: it would go on with that picture
-	wc_look(true);                       // it says so if the wire is not there; before Bluetooth and the samples
+	wc_look(!APP_RxInternal());          // check PC6 before Bluetooth and capture, only on WIRE
 	(void)BLE_Start();                   // before the samples run: it takes a while. Without it the display still works
 	keep();
 
@@ -243,7 +246,7 @@ static void enter(void)
 	s_claimed = s_io->pin_claim(PIN_WIRE, IO_MODE_IN);
 	s_stream = s_claimed && s_io->analog_stream(PIN_WIRE, WIRE_RATE, s_m->ring, RING);
 	if (!s_stream)
-		s_why = "WIRE BUSY";
+		s_why = "RX AUDIO BUSY";
 	s_t = s_cpu_t = SYSTEM_Raw();
 }
 
@@ -517,7 +520,7 @@ static AppsResult_t tick(bool full)
 	uint32_t t;
 
 	if (full) {
-		Clear("SSTV", s_wc == WC_NONE ? "NO WIRE?" : APP_VERSION);
+		Clear("SSTV", APP_RxInternal() ? "INTERNAL" : s_wc == WC_NONE ? "NO WIRE?" : "WIRE");
 		if (s_m)
 			memset(s_m->shown, 0, sizeof s_m->shown);
 	}
@@ -545,4 +548,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("SSTV", enter, key, tick, leave,
-            "SSTV PICTURES BY\nTHE RX WIRE, TO THE\nPHONE BY BLUETOOTH\nV/M: ISS 437, 145,\n  VFO, TYPED\nUP/DOWN: 2.5 KHZ\n6 DIGITS: KHZ\nMENU: FILTERS\n#: PHONE 128/320\nA/B: HOW IT KEEPS UP\n*: CLEAR, A/B: COUNTS\nRECEIVES ONLY");
+            "SSTV ON THE DISPLAY\nVFO: CURRENT CHANNEL\nPHONE OPTIONAL\nV/M: ISS 437, 145,\n  VFO, TYPED\nUP/DOWN: 2.5 KHZ\n6 DIGITS: KHZ\nMENU: FILTERS\n#: PHONE 128/320\nA/B: HOW IT KEEPS UP\n*: CLEAR, A/B: COUNTS\nRECEIVES ONLY");
