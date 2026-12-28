@@ -1,0 +1,19 @@
+<main id="app" data-ids="2" data-idmax="63" data-ciphers='[["01","Scrambler",4,32767],["81","DES",16],["84","AES-256",64]]'>
+  <p id="call" role="status">Asking the radio…</p>
+  <button id="use" type="button" hidden>Add the key for this call</button>
+  <h2>Add a key</h2>
+  <form id="add" autocomplete="off">
+    <label>Cipher <select id="cipher"></select></label>
+    <label>Key ID <input id="kid" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    <p class="hint" id="kid-hint"></p>
+    <label>Key <input id="key" type="password" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    <p class="hint"><span id="count"></span> <label class="show"><input id="show" type="checkbox"> Show it</label></p>
+    <label>Name, if you like <input id="name" maxlength="8" autocomplete="off" spellcheck="false"></label>
+    <button>Put it in the radio</button>
+  </form>
+  <p id="say" role="status"></p>
+  <h2>In the radio <span id="n"></span></h2>
+  <ul id="keys"></ul>
+  <button id="wipe" type="button" hidden>Delete all keys</button>
+  <p class="hint">Only put in keys you are allowed to use: your own radios', or ones the system's owner gave you. The keys lie in the radio as they are, so who has the radio can read them. This page never gets them back.</p>
+</main>
