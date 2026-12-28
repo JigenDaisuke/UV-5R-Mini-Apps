@@ -13,6 +13,7 @@
 #include "store/channels.h"
 #include "dv.h"
 #include "wirevol.h"
+#include "wirecheck.h"
 
 void *malloc(size_t n);
 void free(void *p);
@@ -515,6 +516,8 @@ static void leave(void)
 
 static AppsResult_t key(KEY_Code_t k)
 {
+	if (k != KEY_ACT_EXIT)
+		wc_look(!s_on);
 	if (wv_key(k, s_on))
 		return APPS_STAY;
 	if (k == KEY_ACT_EXIT) {
@@ -542,8 +545,10 @@ static AppsResult_t tick(bool full)
 	char b[48], *o;
 	uint32_t ago;
 
+	if (wc_tick(!s_on))
+		full = true;
 	if (full) {
-		Clear(DV_NAME, "RX ONLY");
+		Clear(DV_NAME, wc_title());
 		s_row = 0;
 	}
 	if (s_scan)

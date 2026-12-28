@@ -23,6 +23,7 @@
 #include "platform/jl_sdk/fmrx.h"
 #include "systems.h"
 #include "wirevol.h"
+#include "wirecheck.h"
 
 void *malloc(size_t n);
 void free(void *p);
@@ -830,6 +831,8 @@ static void leave(void)
 
 static AppsResult_t key(KEY_Code_t k)
 {
+	if (k != KEY_ACT_EXIT)
+		wc_look(!s_on);
 	if (wv_key(k, s_on))
 		return APPS_STAY;
 	if (k == KEY_ACT_EXIT) {
@@ -911,8 +914,10 @@ static AppsResult_t tick(bool full)
 {
 	char b[40], *o = b;
 
+	if (wc_tick(!s_on))
+		full = true;
 	if (full) {
-		Clear("P25", "RX ONLY");
+		Clear("P25", wc_title());
 		s_row = 0;
 	}
 	if (s_mode == 4u && s_rx)
