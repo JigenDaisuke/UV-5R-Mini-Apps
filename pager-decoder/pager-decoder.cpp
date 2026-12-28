@@ -21,9 +21,10 @@ extern "C" {                                             // the chip's header ha
 #include "app/appdata.h"
 #include "app/monitor.h"
 }
+#include "wirecheck.h"
 #include "pager-decoder.hpp"
 
-#define APP_VERSION "0.6"
+#define APP_VERSION "0.7"
 #define APP_MODES "POCSAG,FLEX"                          // MODULATION offers both (system 1.0.16): gAppModeIdx says which
 #define APP_NEEDS "SYS_Feature"                          // 1.0.22
 
@@ -596,8 +597,10 @@ static void draw_row(void)
 
 static AppsResult_t tick(bool full)
 {
+	if (wc_tick(!s_on && s_mode != 1u))
+		full = true;
 	if (full) {
-		Clear("PAGER", "RX ONLY");
+		Clear("PAGER", s_mode == 1u ? "RX ONLY" : wc_title());
 		s_row = 0;
 	}
 	if (s_run && s_pager && !s_vmode) {
@@ -629,6 +632,8 @@ static AppsResult_t tick(bool full)
 
 static AppsResult_t key(KEY_Code_t k)
 {
+	if (k != KEY_ACT_EXIT)
+		wc_look(!s_on && s_mode != 1u);
 	if (k == KEY_ACT_EXIT) {
 		if (s_run)
 			stop();
@@ -668,6 +673,7 @@ static AppsResult_t key(KEY_Code_t k)
 		if (m != s_mode) {
 			s_mode = m;
 			s_no_path = false;
+			s_wc_draw = s_wc == WC_NONE;               // the title says it for the modes that read the wire
 			if (s_run)
 				start(s_freq);
 		}
