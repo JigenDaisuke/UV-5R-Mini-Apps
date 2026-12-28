@@ -51,6 +51,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [MPT 1327](mpt1327) | **Test.** An MPT 1327 control channel through the radio chip's modem; receive only | Listen |
 | [NXDN](nxdn) | NXDN48 and NXDN96 calls with voice; receive only; needs the receive-audio wire | Listen |
 | [P25](p25) | P25 Phase 1 calls with voice; receive only; needs the receive-audio wire | Listen |
+| [P25-P2](p25p2) | experimental: P25 Phase 2 calls with voice, followed from a site's control channel; receive only; needs the receive-audio wire | Listen |
 | [RADIO ID](radioid) | the radio's factory record, read only | Tools |
 | [RICKROLL](rickroll) | a chorus as tones on the selected channel; it transmits | Tools |
 | [SEA BATTLE](seabattle) | naval battle against the radio | Games |
