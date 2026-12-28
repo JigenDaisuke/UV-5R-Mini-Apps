@@ -3,7 +3,7 @@
   "title": "D-STAR",
   "version": "1.2",
   "category": "Listen",
-  "description": "Tested on a real radio with the wire (NRFB V0.05). D-STAR voice from the receive-audio wire, on the speaker. Shows who calls whom, the repeater and the message, also when it joins a call late. Receive only. MENU listens, 1 scans the memory channels and stays on a call. Or set MODULATION to D-STAR and the main screen plays it on its frequency.",
+  "description": "D-STAR voice from the receive-audio wire, on the speaker. Tested on a real radio with the wire (NRFB V0.05). Shows who calls whom, the repeater and the message, also when it joins a call late. Receive only. MENU listens, 1 scans the memory channels and stays on a call. Or set MODULATION to D-STAR and the main screen plays it on its frequency.",
   "sources": [
     "dstar.c",
     "dvapp.h",
