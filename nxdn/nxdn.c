@@ -1,4 +1,4 @@
-// NXDN: NXDN48 (2400 symbols a second) and NXDN96 (4800), read from the receive-audio wire (PC6, pin 34; the system's sampler, WIRE_Start) and
+// NXDN: NXDN48 (2400 symbols a second) and NXDN96 (4800), read from the selected RX input and
 // decoded here; the voice (AMBE+2, by mbelib, ISC: MBELIB-COPYRIGHT) on the speaker. The frame layout is from MMDVMHost's and
 // DSD-FME's descriptions (both GPL; nothing of their code is here). Receive only; encrypted calls are not decoded.
 // On the radio: MENU listens on the side's frequency until MENU again, the counts live on the screen; UP / DOWN tune (the
@@ -17,7 +17,7 @@
 //   o         the voice on the speaker on / off (on at the start)
 // On the radio: 3 follows the strongest control channel the scan found; 9 switches 48 / 96.
 // On the radio: 1 scans the memory channels round and round, 2 sweeps 450-470 MHz, EXIT stops a scan.
-#define APP_VERSION "2.0"
+#define APP_VERSION "2.1"
 #define APP_MODES "NXDN48,NXDN96"                        // MODULATION offers both (system 1.0.16): gAppModeIdx says which
 #define APP_NEEDS "SYS_Feature"                          // the kept wire volume (and who talks: APP_ModeSay, 1.0.12)
 #include "app/userapp.h"
@@ -88,7 +88,7 @@ void NXDN_Voice(const uint8_t *bits)
 	if (now - s_got_ms > 1000u)                          // another call: it says itself whether it is encrypted
 		gNxdn.cipher = 0;
 	s_got_ms = now;
-	if (s_play && s_vq && !gNxdn.cipher) {
+	if (!s_wv_internal && s_play && s_vq && !gNxdn.cipher) {
 		if (s_vin - s_vout < VQ) {
 			for (unsigned i = 0; i < AVOICE_BITS; i++)
 				s_vq[s_vin % VQ][i] = bits[i];
@@ -275,7 +275,7 @@ static bool cont_go(uint32_t f)                          // decoding on f from h
 	NXDN_Reset(s_rx);
 	s_nv = s_nc = 0;
 	if (!s_cont) {
-		if (!WIRE_Start(tap)) {
+		if (!wv_start(tap)) {
 			s_miss = 0xFFFFFFFFu;
 			return false;
 		}
@@ -298,7 +298,7 @@ static void decode_ms(uint32_t len)                      // the wire's samples t
 
 	NXDN_Reset(s_rx);
 	s_nv = s_nc = 0;
-	if (!WIRE_Start(tap)) {
+	if (!wv_start(tap)) {
 		s_miss = 0xFFFFFFFFu;
 		return;
 	}
@@ -337,7 +337,7 @@ static void capture(uint32_t secs)
 	s_nv = s_nc = 0;
 	s_cin = 0;
 	s_capon = true;
-	if (!WIRE_Start(tap)) {
+	if (!wv_start(tap)) {
 		s_capon = false;
 		return;
 	}
@@ -703,7 +703,7 @@ static void totals(void)
 	o = PutInt(Put(o, " us "), s_nvoice ? (int)(s_vus_sum / s_nvoice) : 0);
 	o = PutInt(Put(o, " max "), (int)s_vus_max);
 	o = PutInt(Put(o, " vlost "), (int)s_vlost);
-	PutInt(Put(o, " on "), s_play);
+	PutInt(Put(o, " on "), s_play && !s_wv_internal);
 	MON_Line(b);
 }
 
@@ -820,6 +820,10 @@ static bool command(const char *s0)
 		MON_Line(gNxdn96 ? "@r 96" : "@r 48");
 		return true;
 	case 'o':
+		if (s_wv_internal) {
+			MON_Line("@o INT DATA");
+			return true;
+		}
 		s_play = !s_play;
 		MON_Line(s_play ? "@o voice on" : "@o voice off");
 		return true;
@@ -1004,7 +1008,7 @@ static void vm_start(void)
 	AVOICE_Reset(s_vroom);
 	vm_regs();
 	vm_open();
-	if (!WIRE_Start(tap)) {
+	if (!wv_start(tap)) {
 		vm_free();
 		RADIO_Apply();
 		return;
@@ -1094,7 +1098,7 @@ static void live(bool on)                               // MENU: listening on th
 static AppsResult_t key(KEY_Code_t k)
 {
 	if (k != KEY_ACT_EXIT)
-		wc_look(!s_on);
+		wc_look(!s_on && !s_wv_internal);
 	if (wv_key(k, s_on))
 		return APPS_STAY;
 	if (k == KEY_ACT_EXIT && s_run) {
@@ -1152,10 +1156,10 @@ static AppsResult_t tick(bool full)
 {
 	char b[40];
 
-	if (wc_tick(!s_on))
+	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear(gNxdn96 ? "NXDN96" : "NXDN48", wc_title());
+		Clear(gNxdn96 ? "NXDN96" : "NXDN48", s_wv_busy ? "BUSY" : s_wv_internal ? "INT DATA" : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_run)                                           // listening: what came since the last tick, the voice made
@@ -1191,7 +1195,7 @@ static AppsResult_t tick(bool full)
 		case 0: Put(b, s_mode == 3u ? "TRUNK" : s_mode == 1u ? "SCAN: CHANNELS" : "SWEEP 450-470"); break;
 		case 1: Put(PutInt(Put(fq(b, s_now), " "), s_dbm), " DBM"); break;
 		case 2: PutInt(Put(b, "NXDN HEARD ON "), s_nh); break;
-		case 9: PutInt(Put(b, "EXIT STOPS  7/8WIRE "), s_wv); break;
+		case 9: PutInt(Put(b, "EXIT STOPS  7/8 IN "), s_wv); break;
 		default:
 			if (s_mode == 3u) {
 				if (s_row == 2u + 1u) {
@@ -1213,7 +1217,7 @@ static AppsResult_t tick(bool full)
 		return APPS_STAY;
 	}
 	switch (s_row) {
-	case 0: if (!s_rx || !s_vf) Put(b, "NO ROOM"); else Put(fq(b, gVfo.freq), s_run ? " LISTENING" : " MENU: LISTEN"); break;
+	case 0: if (!s_rx || !s_vf) Put(b, "NO ROOM"); else Put(fq(b, gVfo.freq), s_run ? " LISTENING" : " MENU: START"); break;
 	case 1: PutInt(Put(b, "FRAMES "), (int)gNxdn.syncs); break;
 	case 2: PutInt(Put(PutInt(Put(b, "LICH "), (int)gNxdn.lich_ok), " SACCH "), (int)gNxdn.sacch_ok); break;
 	case 3: PutInt(Put(PutInt(Put(b, "VOICE "), (int)gNxdn.voice), " RAN "), gNxdn.ran); break;
@@ -1221,7 +1225,7 @@ static AppsResult_t tick(bool full)
 	case 5: PutInt(Put(b, "FROM "), gNxdn.src); break;
 	case 6: PutInt(Put(b, "TO "), gNxdn.dst); break;
 	case 7: PutInt(Put(PutInt(Put(b, "DBM "), dbm()), " MISSED "), (int)s_miss); break;
-	case 8: PutInt(Put(Put(b, gNxdnInvert ? "*FLIPPED" : "*NORMAL"), "  7/8WIRE "), s_wv); break;
+	case 8: PutInt(Put(Put(b, gNxdnInvert ? "*FLIPPED" : "*NORMAL"), "  7/8 IN "), s_wv); break;
 	case 9: Put(b, gNxdn96 ? "9:96 1SCAN 2SWP 3TRK" : "9:48 1SCAN 2SWP 3TRK"); break;
 	}
 	Print(s_row, b, s_row < 7u ? COLOR_TEXT : COLOR_DIM);
@@ -1229,4 +1233,4 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_RX("NXDN", enter, key, tick, leave, "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n2  SWEEP 450-470\n3  FOLLOW CALLS\n9  96/48\n7/8  WIRE VOLUME\n*  FLIP LEVELS\nEXIT  STOP/LEAVE");
+USER_APP_RX("NXDN", enter, key, tick, leave, "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n2  SWEEP 450-470\n3  FOLLOW CALLS\n9  96/48\n7/8  INPUT LEVEL\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nINT DATA: NO SPEECH");

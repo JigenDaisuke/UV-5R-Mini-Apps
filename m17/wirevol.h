@@ -7,6 +7,27 @@
 #include "app/appdata.h"
 #include "driver/extflash.h"
 
+// Keep PC6 when built with headers from before RX AUDIO.
+#ifndef SYS_FEATURE_RX_AUDIO
+#define APP_RxStart WIRE_Start
+#define APP_RxInternal() false
+#endif
+static bool s_wv_internal, s_wv_busy;
+
+static bool wv_start(WireTap_t tap)
+{
+	s_wv_busy = !APP_RxStart(tap);
+	if (s_wv_busy) {
+		if (gAppMode)
+			APP_ModeSay("RX AUDIO BUSY", COLOR_WARN);
+		return false;
+	}
+	s_wv_internal = APP_RxInternal();
+	if (s_wv_internal && gAppMode)
+		APP_ModeSay("INT DATA: NO SPEECH", COLOR_INFO);
+	return true;
+}
+
 #define WV_KEY 0x31565757u                               // "WWV1"
 static uint8_t s_wv = 5u, s_wv_kept = 5u;
 
@@ -58,6 +79,8 @@ static void wv_load(const char *name)
 	const StorageFeature_t *st = wv_store();
 	uint8_t v = 0;
 
+	s_wv_busy = false;
+	s_wv_internal = APP_RxInternal();
 	if (!(st && st->load(WV_KEY, &v, 1) == 1u) && gAppMode)
 		v = wv_find(name);
 	if (v - 1u < 9u)

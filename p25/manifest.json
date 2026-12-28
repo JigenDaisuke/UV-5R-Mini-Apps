@@ -1,9 +1,10 @@
 {
+  "warning": "Decoded speech requires the PC6 wire. Older systems only support WIRE.",
   "name": "P25",
   "title": "P25",
-  "version": "2.1",
+  "version": "2.2",
   "category": "Listen",
-  "description": "P25 Phase 1 from the receive-audio wire: finds control channels, shows the site and its calls, follows each call to its voice channel and plays the voice on the speaker, with the talkgroup and who talks on the screen. Encrypted calls are marked and stay silent. Receive only. Or set MODULATION to P25 and the main screen plays P25 voice on its frequency.",
+  "description": "P25 Phase 1. Finds control channels, shows the site and follows calls to their voice channel. Shows the talkgroup and caller. Encrypted calls are marked and stay silent. Also available under MODULATION. Receive only. INTERNAL reads call details without soldering. WIRE adds decoded speech.",
   "sources": [
     "p25.c",
     "c4fm.c",
@@ -25,7 +26,6 @@
     "wirecheck.h"
   ],
   "needs": "SYS_Feature",
-  "news": "Following calls passes over encrypted ones; 5 holds a talkgroup, 6 skips it.",
-  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)",
+  "news": "RX AUDIO can read call details with INTERNAL. Select WIRE for decoded speech.",
   "picture": "p25.png"
 }

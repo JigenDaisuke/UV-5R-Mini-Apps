@@ -7,6 +7,11 @@ the radio's external flash and leave the main flash alone.
 On the radio they are under **MENU → APPS** (the Bluetooth ones under **MENU → BLUETOOTH**), with a number beside each one:
 type that number to jump to it. The numbers are the menu's, so they shift as apps are installed or deleted.
 
+On systems with **MENU > SYSTEM > RX AUDIO**, leave **WIRE** selected for a radio with the PC6 wire.
+For an unmodified radio choose **INTERNAL**. Updated apps can then receive SSTV pictures, call details,
+FLEX and analog audio for Listen. While INTERNAL is active the audio output used for digital speech is busy.
+Older systems and decoder builds only support WIRE.
+
 | App | What | Category |
 | --- | --- | --- |
 | [AES TEXT](aestext) | **Research only, for a dummy load.** Encrypted text in servers and channels | Digital |
@@ -16,14 +21,14 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [BREAKOUT](breakout) | a game | Games |
 | [CALC](calc) | a calculator | Tools |
 | [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes | Digital |
-| [D-STAR](dstar) | D-STAR calls with voice, names and messages; receive only; needs the receive-audio wire | Listen |
-| [DMR](dmr) | **Experimental: real calls read on one radio, weak ones still hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; needs the receive-audio wire | Listen |
+| [D-STAR](dstar) | D-STAR calls with voice, names and messages; receive only; speech needs WIRE | Listen |
+| [DMR](dmr) | **Experimental: real calls read on one radio, weak ones still hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; speech needs WIRE | Listen |
 | [DODGE](dodge) | a game | Games |
-| [DPMR](dpmr) | dPMR calls with voice; receive only; needs the receive-audio wire | Listen |
+| [DPMR](dpmr) | dPMR calls with voice; receive only; speech needs WIRE | Listen |
 | [GLASS](glass) | hundreds of MHz on one screen; receive only | Listen |
 | [LEVEL](level) | signal levels, to compare antennas | Tools |
 | [LOCKEE](lockee) | a radio locked to a few channels (children, a company, an event): channels and PTT only, a PIN for the owner; a home screen | Tools |
-| [M17](m17) | M17 calls with voice (Codec 2); receive only; needs the receive-audio wire | Listen |
+| [M17](m17) | M17 calls with voice (Codec 2); receive only; speech needs WIRE | Listen |
 | [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
@@ -33,16 +38,16 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [NIGHT VISION](nightvision) | black background and crisp green text, with 100% active and 15% standby screen backlight; not optical night vision | Tools |
 | [NZ RPTRS](nzrptrs) | New Zealand repeaters, Auckland first: UP/DOWN step through them, each step tunes live with shift and tone | Tools |
 | [OK FREQS](okfreq) | Czech frequencies: calling, OK0 repeaters with shift and tone, shared channels, PMR446, air | Tools |
-| [PAGER](pager-decoder) | **Experimental: 0.6 is new and has not read a page on a radio yet.** POCSAG 512/1200/2400 through the radio chip's own modem, no wire; FLEX 1600/3200/6400 with the receive-audio wire. As modes too | Listen |
+| [PAGER](pager-decoder) | **Experimental.** POCSAG 512/1200/2400 through the radio chip's own modem, no wire; FLEX 1600/3200/6400 with RX AUDIO. As modes too | Listen |
 | [REFLEX](reflex) | how fast are you | Games |
 | [RNS TNC](rns_tnc) | **Experimental; TX and cable/BLE links bench-tested; 1200/2200 RX with own 2x-sampling decoder and FX.25.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Digital |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
-| [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; needs the receive-audio wire | Digital |
+| [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; either RX AUDIO input | Digital |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
 | [DECK](deck) | the radio run from a full screen page: frequency, signal graph, tuning, squelch, channels; the page cannot transmit | Tools |
 | [WEB DEMO](webdemo) | an example for app writers: an app with a [web page of its own](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/main/docs/WEB-APPS.md) in `web/` | Tools |
-| [YSF](ysf) | Yaesu System Fusion calls with voice (DN and VW); receive only; needs the receive-audio wire | Listen |
+| [YSF](ysf) | Yaesu System Fusion calls with voice (DN and VW); receive only; speech needs WIRE | Listen |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
 | [AUDIO LINK](audiolink) | what the radio hears, to a phone over Bluetooth; press Listen on the Remote tab | Bluetooth |
 | [BEEP REPLY](beep_reply) | answers with a call sign in Morse after receiving a signal | Tools |
@@ -50,9 +55,9 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [FLASH MAP](flashmap) | a read-only map of the external flash, with a hex or text dump | Tools |
 | [MINI SIEGE](minisiege) | a small medieval strategy game | Games |
 | [MPT 1327](mpt1327) | **Test.** An MPT 1327 control channel through the radio chip's modem; receive only | Listen |
-| [NXDN](nxdn) | NXDN48 and NXDN96 calls with voice; receive only; needs the receive-audio wire | Listen |
-| [P25](p25) | P25 Phase 1 calls with voice; receive only; needs the receive-audio wire | Listen |
-| [P25-P2](p25p2) | experimental: P25 Phase 2 calls with voice, followed from a site's control channel; receive only; needs the receive-audio wire | Listen |
+| [NXDN](nxdn) | NXDN48 and NXDN96 calls with voice; receive only; speech needs WIRE | Listen |
+| [P25](p25) | P25 Phase 1 calls with voice; receive only; speech needs WIRE | Listen |
+| [P25-P2](p25p2) | experimental: P25 Phase 2 calls with voice, followed from a site's control channel; receive only; speech needs WIRE | Listen |
 | [RADIO ID](radioid) | the radio's factory record, read only | Tools |
 | [RICKROLL](rickroll) | a chorus as tones on the selected channel; it transmits | Tools |
 | [SEA BATTLE](seabattle) | naval battle against the radio | Games |
