@@ -1,8 +1,9 @@
 /* Open-UV5R-Mini: AUDIO LINK. What the radio hears goes to the phone over the Bluetooth link, where the Remote page plays
  * it (its Listen button does the same as MENU here). The system does the work (app/audiolink.h): analog sound from the
- * receive-audio wire while the main screen has the squelch open, and only the decoded voice while a digital mode
+ * selected audio input while the main screen has the squelch open, and only the decoded voice while a digital mode
  * (MODULATION RX-P25, NXDN48, ...) runs. This app only switches it on and off and shows the state. Receive only. */
 #include "app/userapp.h"
+#define APP_VERSION "1.4"
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "AUDIO_On"
 #include "app/app.h"
@@ -29,6 +30,12 @@ static void enter(void)
 	S.p.label[1] = "LINK";
 	S.p.label[3] = "ANALOG";  S.p.value[3] = "MAIN SCREEN";
 	S.p.label[4] = "DIGITAL"; S.p.value[4] = "VOICE ONLY";
+#ifdef SYS_FEATURE_RX_AUDIO
+	S.p.label[2] = "RX AUDIO";
+	S.p.value[2] = APP_RxInternal() ? "INTERNAL" : "WIRE";
+	if (APP_RxInternal())
+		S.p.value[4] = "NO VOICE";
+#endif
 	S.p.label[6] = "PLAYS ON"; S.p.value[6] = "REMOTE PAGE";
 	S.p.hint = "MENU: ON/OFF";
 	S.ms = 0;

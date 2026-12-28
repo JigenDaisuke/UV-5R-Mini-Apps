@@ -1,9 +1,10 @@
 {
+  "warning": "Decoded speech requires the PC6 wire. Older systems only support WIRE.",
   "name": "DPMR",
   "title": "dPMR",
-  "version": "1.2",
+  "version": "1.4",
   "category": "Listen",
-  "description": "dPMR voice from the receive-audio wire, on the speaker. Shows who calls whom and the channel code. Scrambled calls stay silent. Receive only. MENU listens, 1 scans the memory channels and stays on a call. Or set MODULATION to DPMR and the main screen plays it on its frequency.",
+  "description": "Shows the caller, destination and channel code for dPMR. Scrambled calls stay silent. MENU listens. Key 1 scans memory channels and stays on a call. Also available under MODULATION. Receive only. INTERNAL reads call details without soldering. WIRE adds decoded speech.",
   "sources": [
     "dpmr.c",
     "dvapp.h",
@@ -25,7 +26,6 @@
     "wirecheck.h"
   ],
   "needs": "SYS_Feature",
-  "news": "The title says NO WIRE? when the radio does not seem to have the receive-audio wire this app needs.",
-  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)",
+  "news": "RX AUDIO can read call details with INTERNAL. Select WIRE for decoded speech.",
   "picture": "dpmr.png"
 }

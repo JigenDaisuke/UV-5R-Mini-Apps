@@ -1,4 +1,4 @@
-// DMR: both time slots, read from the receive-audio wire (PC6, pin 34; the system's sampler, WIRE_Start) and decoded here: the
+// DMR: both time slots, read from the selected RX input and decoded here: the
 // colour code, who talks to which talkgroup in each slot (and the name they send), text messages, and the voice (AMBE+2, by
 // mbelib, ISC: MBELIB-COPYRIGHT) on the speaker. It follows the calls of trunked systems: Tier III, and Motorola's Capacity
 // Plus and Connect Plus. Receive only; encrypted calls and data are marked and stay unread. The facts of ETSI TS 102 361 as
@@ -14,7 +14,7 @@
 // bits were wrong, CUT, the frames not read, GAP, how often the speaker ran out of sound (its end counts), L, samples come too late.
 //   m         the text messages                         o   the voice on the speaker on / off (on at the start)
 //   p         voice frames to the PC as they come (@a slot, 72 bits in hex), on / off; never those of an encrypted call
-#define APP_VERSION "2.0"
+#define APP_VERSION "2.1"
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
 #define APP_NEEDS "SYS_Feature"                          // the kept wire volume (and who talks: APP_ModeSay, 1.0.12)
 #include "app/userapp.h"
@@ -125,6 +125,8 @@ void DMR_Voice(unsigned t, const uint8_t *bits)
 		*q = 0;
 		MON_Line(b);
 	}
+	if (s_wv_internal)
+		return;
 	if (s_vin - s_vout < VQ) {
 		for (unsigned i = 0; i < AVOICE_BITS; i++)
 			s_vq[s_vin % VQ][i] = bits[i];
@@ -348,7 +350,7 @@ static bool start(uint32_t f)
 		return false;
 	listen(f);
 	fresh();
-	if (!WIRE_Start(tap)) {
+	if (!wv_start(tap)) {
 		quiet();
 		return false;
 	}
@@ -646,7 +648,7 @@ static void totals(void)
 		line("@s sys # code # grants # ch # dst # cap # rest # blocks # msgs # bad # followed #", v);
 	}
 	{
-		const int v[] = { (int)s_nvoice, (int)(s_nvoice ? (int)(s_vus_sum / s_nvoice) : 0), (int)s_vus_max, (int)s_vlost, (int)s_play };
+		const int v[] = { (int)s_nvoice, (int)(s_nvoice ? (int)(s_vus_sum / s_nvoice) : 0), (int)s_vus_max, (int)s_vlost, (int)(s_play && !s_wv_internal) };
 		line("@o frames # us # max # vlost # on #", v);
 	}
 }
@@ -708,6 +710,10 @@ static bool command(const char *c)
 		MON_Line(s_stream ? "@p on" : "@p off");
 		return true;
 	case 'o':
+		if (s_wv_internal) {
+			MON_Line("@o INT DATA");
+			return true;
+		}
 		s_play = !s_play;
 		MON_Line(s_play ? "@o voice on" : "@o voice off");
 		return true;
@@ -830,7 +836,7 @@ static void vm_start(void)
 	}
 	vm_regs();
 	vm_open();
-	if (!WIRE_Start(tap)) {
+	if (!wv_start(tap)) {
 		buffers_free();
 		RADIO_Apply();
 		return;
@@ -909,10 +915,15 @@ static void leave(void)
 	APP_HoldSaves(false);
 }
 
+// Keep the input selector inside the 48 KiB app slot. Only the screen and keys
+// use the smaller code. The sampler, decoder and speech keep their usual build.
+#ifdef __clang__
+#pragma clang attribute push(__attribute__((minsize)), apply_to=function)
+#endif
 static AppsResult_t key(KEY_Code_t k)
 {
 	if (k != KEY_ACT_EXIT)
-		wc_look(!s_on);
+		wc_look(!s_on && !s_wv_internal);
 	s_row = 0;
 	if (wv_key(k, s_on))
 		return APPS_STAY;
@@ -1115,8 +1126,8 @@ static void main_row(char *b, uint16_t *color)
 		if (s_nlog)
 			b = Put(PutInt(Put(b, "4:MSGS "), (int)s_nlog), " ");
 		else if (!s_run)
-			b = Put(b, "1SCAN 2SL 3TRK ");
-		PutInt(Put(b, "7/8WIRE "), s_wv);
+			b = Put(b, "1SC 2SL 3TRK ");
+		PutInt(Put(b, "7/8 IN "), s_wv);
 		*color = COLOR_DIM;
 		break;
 	}
@@ -1127,10 +1138,10 @@ static AppsResult_t tick(bool full)
 	char b[48];
 	uint16_t color = COLOR_TEXT;
 
-	if (wc_tick(!s_on))
+	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear("DMR", wc_title());
+		Clear("DMR", s_wv_busy ? "BUSY" : s_wv_internal ? "INT DATA" : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_run) {                                         // listening: what came since the last tick, the voice made
@@ -1163,5 +1174,9 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
+#ifdef __clang__
+#pragma clang attribute pop
+#endif
+
 USER_APP_RX("DMR", enter, key, tick, leave,
-            "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n2  SLOT TO HEAR\n3  FOLLOW TRUNKING\n4  TEXT MESSAGES\n7/8  WIRE VOLUME\nEXIT  STOP/LEAVE\nNEEDS THE RX WIRE");
+            "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n2  SLOT TO HEAR\n3  FOLLOW TRUNKING\n4  TEXT MESSAGES\n7/8  INPUT LEVEL\nEXIT  STOP/LEAVE\nINT DATA: NO SPEECH");
