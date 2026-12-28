@@ -1,7 +1,7 @@
 {
   "name": "P25",
   "title": "P25",
-  "version": "2.0",
+  "version": "2.1",
   "category": "Listen",
   "description": "P25 Phase 1 from the receive-audio wire: finds control channels, shows the site and its calls, follows each call to its voice channel and plays the voice on the speaker, with the talkgroup and who talks on the screen. Encrypted calls are marked and stay silent. Receive only. Or set MODULATION to P25 and the main screen plays P25 voice on its frequency.",
   "sources": [
@@ -25,7 +25,7 @@
     "wirecheck.h"
   ],
   "needs": "SYS_Feature",
-  "news": "The title says NO WIRE? when the radio does not seem to have the receive-audio wire this app needs.",
+  "news": "Following calls passes over encrypted ones; 5 holds a talkgroup, 6 skips it.",
   "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)",
   "picture": "p25.png"
 }

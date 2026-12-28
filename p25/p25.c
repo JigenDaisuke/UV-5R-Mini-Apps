@@ -30,6 +30,7 @@ void free(void *p);
 
 #define NHIT    6u
 #define NLOG    5u
+#define NSKIP   8u                                       // talkgroups not followed
 #define OVER    8                                        // dB over the noise floor: the sweep decodes such a channel
 #define SITES   (sizeof SITE / sizeof SITE[0])
 #define GROUPS  (sizeof GROUP / sizeof GROUP[0])
@@ -456,6 +457,35 @@ static Call_t   s_c;                                     // the call it is on
 static bool     s_oncall;
 static uint32_t s_call_t, s_heard, s_ldus, s_last_end, s_seen;   // s_seen: grants before this are over
 static uint16_t s_last_tg;
+static uint16_t s_group;                                 // follow this talkgroup alone (key 5); 0: every one
+static struct { uint16_t tg; uint32_t until; } s_no[NSKIP];   // not followed: encrypted, for a minute; or skipped with key 6 (until 0)
+static uint8_t  s_no_i;
+static bool     s_leave;                                 // key 6: on with the next call
+static uint32_t s_nenc;                                  // encrypted calls passed over
+
+static bool skipped(uint16_t tg)
+{
+	for (unsigned i = 0; i < NSKIP; i++)
+		if (s_no[i].tg == tg && (!s_no[i].until || (int32_t)(s_no[i].until - ms()) > 0))
+			return true;
+	return false;
+}
+
+static void skip(uint16_t tg, uint32_t until)            // the oldest makes room
+{
+	unsigned i = 0;
+
+	while (i < NSKIP && s_no[i].tg != tg)
+		i++;
+	if (!tg || (i < NSKIP && skipped(tg) && until))
+		return;
+	if (i == NSKIP) {
+		i = s_no_i;
+		s_no_i = (uint8_t)((s_no_i + 1u) % NSKIP);
+	}
+	s_no[i].tg = tg;
+	s_no[i].until = until;
+}
 
 static void follow_start(void)
 {
@@ -463,6 +493,11 @@ static void follow_start(void)
 	s_oncall = false;
 	s_last_tg = 0;
 	s_seen = ms();
+	s_group = 0;
+	s_leave = false;
+	s_nenc = 0;
+	for (unsigned i = 0; i < NSKIP; i++)
+		s_no[i].tg = 0;
 }
 
 static void follow_turn(bool say)
@@ -478,9 +513,16 @@ static void follow_turn(bool say)
 			const P25Call_t *g = &gP25.call[i];
 			if (!g->tg || (int32_t)(g->at - s_seen) < 0 || !g->freq || g->freq == s_cc)
 				continue;
-			if (g->tg == s_last_tg && now - s_last_end < 2000u)   // just left it: give the next one a chance
+			if (g->slots > 1u || (s_group && g->tg != s_group) || skipped(g->tg))   // Phase 2 voice is not for this app
 				continue;
-			s_c = (Call_t){ g->tg, 0, g->src, g->freq, (g->opts & 0x40u) != 0 };
+			if (g->opts & 0x40u) {                       // nothing to hear
+				skip(g->tg, (now + 60000u) | 1u);
+				s_nenc++;
+				continue;
+			}
+			if (g->tg == s_last_tg && now - s_last_end < 2000u && !s_group)   // just left it: give the next one a chance
+				continue;
+			s_c = (Call_t){ g->tg, 0, g->src, g->freq, false };
 			if (say)
 				say_call("@g grant", &s_c);
 			s_tg = 0;
@@ -504,7 +546,16 @@ static void follow_turn(bool say)
 	}
 	s_c.enc |= s_enc;
 	s_c.secs = (uint16_t)((s_heard - s_call_t + 999u) / 1000u);
-	if (now - s_heard < (s_ldus ? CALL_OVER : CALL_WAIT))
+	if (s_enc || s_leave) {                              // encrypted: an update does not say so, the call itself does
+		if (s_enc)
+			skip(s_c.tg, (now + 60000u) | 1u), s_nenc++;
+		s_leave = false;
+		if (s_sound)
+			s_feed = false, FMRX_PcmStop();
+		s_sound = s_feed = false;
+		s_vout = s_vin;
+		s_pout = s_pin;
+	} else if (now - s_heard < (s_ldus ? CALL_OVER : CALL_WAIT))
 		return;
 	for (unsigned i = NLOG - 1u; i; i--)
 		s_log[i] = s_log[i - 1u];
@@ -870,6 +921,14 @@ static AppsResult_t key(KEY_Code_t k)
 		P25_Reset();
 		follow_start();
 		s_mode = 3;
+	} else if (k == KEY_5 && s_mode == 3u) {             // hold the call's talkgroup, or the last one's; again: every one
+		s_group = s_group ? 0 : s_oncall ? s_c.tg : s_last_tg;
+	} else if (k == KEY_6 && s_mode == 3u) {             // not this one any more
+		uint16_t tg = s_oncall ? s_c.tg : s_last_tg;
+		skip(tg, 0);
+		if (s_group == tg)
+			s_group = 0;
+		s_leave = s_oncall;
 	} else if (k == KEY_STAR) {
 		s_inv = !s_inv;
 	}
@@ -940,7 +999,13 @@ static AppsResult_t tick(bool full)
 	b[0] = 0;
 	switch (s_row) {
 	case 0:
-		Put(b, !s_rx ? "NO ROOM" : s_mode == 1u ? "SCAN" : s_mode == 2u ? "SWEEP 5 MHZ" : s_mode == 3u ? "FOLLOWING" :
+		if (s_mode == 3u) {
+			o = s_group ? PutInt(Put(b, "HOLD "), s_group) : Put(b, "FOLLOWING");
+			if (s_nenc)
+				PutInt(Put(o, " ENC "), (int)s_nenc);
+			break;
+		}
+		Put(b, !s_rx ? "NO ROOM" : s_mode == 1u ? "SCAN" : s_mode == 2u ? "SWEEP 5 MHZ" :
 		       s_mode == 4u ? "LISTENING" : "MENU 1 2 3: SEE HELP");
 		break;
 	case 1:
@@ -960,7 +1025,7 @@ static AppsResult_t tick(bool full)
 			PutInt(Put(PutInt(Put(b, "MSGS "), (int)gP25.msgs), " CALLS "), (int)gP25.grants);
 		break;
 	case 9:
-		PutInt(Put(Put(b, s_inv ? "*FLIPPED" : "*NORMAL"), "  7/8WIRE "), s_wv);
+		PutInt(Put(Put(b, s_mode == 3u ? "5HOLD 6SKIP" : s_inv ? "*FLIPPED" : "*NORMAL"), "  7/8WIRE "), s_wv);
 		break;
 	default:
 		if (s_mode == 3u || s_mode == 4u) {
@@ -987,4 +1052,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("P25", enter, key, tick, leave,
-            "MENU  LISTEN HERE\nUP/DN  TUNE\n1  SCAN AND SITES\n2  SWEEP 5 MHZ UP\n3  FOLLOW CALLS\n7/8  WIRE VOLUME\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nNEEDS THE RX WIRE");
+            "MENU  LISTEN HERE\nUP/DN  TUNE\n1  SCAN AND SITES\n2  SWEEP 5 MHZ UP\n3  FOLLOW CALLS\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  WIRE VOLUME\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nNEEDS THE RX WIRE");
