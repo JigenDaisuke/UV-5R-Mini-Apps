@@ -16,8 +16,8 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [BREAKOUT](breakout) | a game | Games |
 | [CALC](calc) | a calculator | Tools |
 | [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes | Digital |
-| [D-STAR](dstar) | D-STAR calls with voice, names and messages; receive only; needs the receive-audio wire | Listen |
-| [DMR](dmr) | **Experimental: real calls read on one radio, weak ones still hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; needs the receive-audio wire | Listen |
+| [D-STAR](dstar) | **Tested on a real radio (NRFB V0.05).** D-STAR calls with voice, names and messages; receive only; needs the receive-audio wire | Listen |
+| [DMR](dmr) | **Tested on real radios (NRF and NRFB V0.05); weak calls can be hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; needs the receive-audio wire | Listen |
 | [DODGE](dodge) | a game | Games |
 | [DPMR](dpmr) | dPMR calls with voice; receive only; needs the receive-audio wire | Listen |
 | [GLASS](glass) | hundreds of MHz on one screen; receive only | Listen |
@@ -42,7 +42,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
 | [DECK](deck) | the radio run from a full screen page: frequency, signal graph, tuning, squelch, channels; the page cannot transmit | Tools |
 | [WEB DEMO](webdemo) | an example for app writers: an app with a [web page of its own](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/main/docs/WEB-APPS.md) in `web/` | Tools |
-| [YSF](ysf) | Yaesu System Fusion calls with voice (DN and VW); receive only; needs the receive-audio wire | Listen |
+| [YSF](ysf) | **Tested on a real radio (NRFB V0.05).** Yaesu System Fusion calls with voice (DN and VW); receive only; needs the receive-audio wire | Listen |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
 | [AUDIO LINK](audiolink) | what the radio hears, to a phone over Bluetooth; press Listen on the Remote tab | Bluetooth |
 | [BEEP REPLY](beep_reply) | answers with a call sign in Morse after receiving a signal | Tools |
@@ -51,7 +51,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 | [MINI SIEGE](minisiege) | a small medieval strategy game | Games |
 | [MPT 1327](mpt1327) | **Test.** An MPT 1327 control channel through the radio chip's modem; receive only | Listen |
 | [NXDN](nxdn) | NXDN48 and NXDN96 calls with voice; receive only; needs the receive-audio wire | Listen |
-| [P25](p25) | P25 Phase 1 calls with voice; receive only; needs the receive-audio wire | Listen |
+| [P25](p25) | **Tested on real radios.** P25 Phase 1 calls with voice; receive only; needs the receive-audio wire | Listen |
 | [P25-P2](p25p2) | experimental: P25 Phase 2 calls with voice, followed from a site's control channel; receive only; needs the receive-audio wire | Listen |
 | [RADIO ID](radioid) | the radio's factory record, read only | Tools |
 | [RICKROLL](rickroll) | a chorus as tones on the selected channel; it transmits | Tools |
