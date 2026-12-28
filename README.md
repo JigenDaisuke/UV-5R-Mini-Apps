@@ -130,6 +130,13 @@ welcome. Your own apps can also stay in your own repository: paste its link on t
 The tests are in the firmware's repository, which expects this one next to it (or its folder in `UV5R_APPS`):
 `python tests/extra_host.py`, `node tests/userapp_host.mjs`, `node tests/bitchat_host.mjs`.
 
+## Reports about an app
+
+The Apps page shows each app's open issues and how many people said it works. Both come from the issues here: the forms
+"App problem" and "It works on my radio". `.github/workflows/app-issues.yml` gives an issue the label `app: NAME`, closes
+the "works" reports, and writes the counts to `issues.json` on the branch `stats`, with the downloads of the release
+`installs`, which the firmware's page uses as its install count.
+
 ## Licence
 
 [MIT with the Commons Clause](LICENSE.md). If you share it or something made from it, credit this project and link to
