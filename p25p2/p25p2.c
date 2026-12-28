@@ -1,4 +1,4 @@
-// P25P2: P25 Phase 2 from the receive-audio wire (see ../p25 for the wire). It reads a site's control channel, of either kind (Phase 1,
+// P25-P2: P25 Phase 2 from the receive-audio wire (see ../p25 for the wire). It reads a site's control channel, of either kind (Phase 1,
 // or Phase 2's own), goes to each call that is sent in Phase 2 and plays it. The scrambling of such a call is made from the site's
 // numbers, which the control channel says: so there is no listening to a voice channel alone, and no mode of the main screen.
 //
@@ -475,7 +475,7 @@ static bool command(const char *s0)
 // ---- on the radio ----
 static void enter(void)
 {
-	wv_load("P25P2");
+	wv_load("P25-P2");
 	APP_HoldSaves(true);
 	APP_OwnSide();
 	s_rx = malloc(RX_ROOM);
@@ -613,5 +613,5 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-USER_APP_RX("P25P2", enter, key, tick, leave,
+USER_APP_RX("P25-P2", enter, key, tick, leave,
             "TUNE TO THE CONTROL\nCHANNEL, THEN MENU\nUP/DN  TUNE\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  WIRE VOLUME\nEXIT  STOP/LEAVE\nNEEDS THE RX WIRE");

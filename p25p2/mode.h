@@ -1,7 +1,7 @@
 // P25 Phase 2: what the shared receiver (dv.h) needs to know of it
 #ifndef MODE_H
 #define MODE_H
-#define DV_NAME  "P25P2"
+#define DV_NAME  "P25-P2"
 #define DV_SPS   4u                              // 6000 symbols a second
 #define DV_KINDS 1u
 #define DV_TWO   0
