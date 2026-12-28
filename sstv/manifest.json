@@ -9,5 +9,5 @@
   "sources": ["sstv.c", "sstv_ble.c", "sstv_ble.h", "sstv_core.c", "sstv_core.h", "sstv_link.c", "sstv_link.h", "sstv_proto.h", "wirecheck.h"],
   "picture": "sstv.png",
   "warning": "Older systems need the PC6 wire. Beta. Tried on one radio with a signal from an IC-705, not yet on a pass of the ISS.",
-  "news": "Select INTERNAL in SYSTEM > RX AUDIO to receive pictures without the PC6 wire."
+  "news": "Receives pictures without the wire mod too. It looks for the wire when it opens and uses it if it is there."
 }

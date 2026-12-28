@@ -1,10 +1,10 @@
 {
-  "warning": "Decoded speech requires the PC6 wire. Older systems only support WIRE.",
+  "warning": "No voice from the speaker without the wire mod: a radio without it shows call details. With Listen on, the voice goes to a phone (not yet tried with a real call).",
   "name": "NXDN",
   "title": "NXDN",
   "version": "2.1",
   "category": "Listen",
-  "description": "NXDN48 and NXDN96. Scans memory channels or sweeps 450-470 MHz to find control channels. Shows the site, caller and group and follows each call to its traffic channel. Encrypted calls stay silent. Also available under MODULATION. Receive only. INTERNAL reads call details without soldering. WIRE adds decoded speech.",
+  "description": "NXDN48 and NXDN96. Scans memory channels or sweeps 450-470 MHz to find control channels. Shows the site, caller and group and follows each call to its traffic channel. Encrypted calls stay silent. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [
     "nxdn.c",
     "nxdnrx.c",
@@ -22,6 +22,6 @@
     "wirecheck.h"
   ],
   "needs": "SYS_Feature",
-  "news": "RX AUDIO can read call details with INTERNAL. Select WIRE for decoded speech.",
+  "news": "Looks for the wire mod when it opens and uses it. Without the mod it now shows call details, with no voice from the speaker.",
   "picture": "nxdn.png"
 }

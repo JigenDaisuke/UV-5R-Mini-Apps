@@ -26,6 +26,7 @@
 #include "dmr.h"
 #include "avoice.h"
 #include "wirevol.h"
+#define WC_SMALL                                         // wirecheck.h
 #include "wirecheck.h"
 
 void *malloc(size_t n);
@@ -125,7 +126,7 @@ void DMR_Voice(unsigned t, const uint8_t *bits)
 		*q = 0;
 		MON_Line(b);
 	}
-	if (s_wv_internal)
+	if (wv_mute())
 		return;
 	if (s_vin - s_vout < VQ) {
 		for (unsigned i = 0; i < AVOICE_BITS; i++)
@@ -648,7 +649,7 @@ static void totals(void)
 		line("@s sys # code # grants # ch # dst # cap # rest # blocks # msgs # bad # followed #", v);
 	}
 	{
-		const int v[] = { (int)s_nvoice, (int)(s_nvoice ? (int)(s_vus_sum / s_nvoice) : 0), (int)s_vus_max, (int)s_vlost, (int)(s_play && !s_wv_internal) };
+		const int v[] = { (int)s_nvoice, (int)(s_nvoice ? (int)(s_vus_sum / s_nvoice) : 0), (int)s_vus_max, (int)s_vlost, (int)(s_play && !wv_mute()) };
 		line("@o frames # us # max # vlost # on #", v);
 	}
 }
@@ -710,8 +711,8 @@ static bool command(const char *c)
 		MON_Line(s_stream ? "@p on" : "@p off");
 		return true;
 	case 'o':
-		if (s_wv_internal) {
-			MON_Line("@o INT DATA");
+		if (wv_mute()) {
+			MON_Line("@o NO VOICE: NO WIRE MOD");
 			return true;
 		}
 		s_play = !s_play;
@@ -878,6 +879,8 @@ static void ago(char *b, uint32_t at)
 // ---- on the radio ----
 static void enter(void)
 {
+	if (!gAppMode)
+		wc_open("DMR", true);
 	wv_load("DMR");
 	s_last[0].any = s_last[1].any = false;
 	s_on = s_run = s_scan = s_vmode = s_follow = false;
@@ -1123,11 +1126,13 @@ static void main_row(char *b, uint16_t *color)
 		*color = COLOR_INFO;
 		break;
 	case 9:
-		if (s_nlog)
+		if (s_wv_internal)
+			;                                            // the line says why there is no voice
+		else if (s_nlog)
 			b = Put(PutInt(Put(b, "4:MSGS "), (int)s_nlog), " ");
 		else if (!s_run)
 			b = Put(b, "1SC 2SL 3TRK ");
-		PutInt(Put(b, "7/8 IN "), s_wv);
+		wv_line(b);
 		*color = COLOR_DIM;
 		break;
 	}
@@ -1141,7 +1146,7 @@ static AppsResult_t tick(bool full)
 	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear("DMR", s_wv_busy ? "BUSY" : s_wv_internal ? "INT DATA" : s_wc == WC_NONE ? wc_title() : "WIRE RX");
+		Clear("DMR", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_run) {                                         // listening: what came since the last tick, the voice made
@@ -1179,4 +1184,4 @@ static AppsResult_t tick(bool full)
 #endif
 
 USER_APP_RX("DMR", enter, key, tick, leave,
-            "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n2  SLOT TO HEAR\n3  FOLLOW TRUNKING\n4  TEXT MESSAGES\n7/8  INPUT LEVEL\nEXIT  STOP/LEAVE\nINT DATA: NO SPEECH");
+            "MENU  LISTEN/STOP\nUP/DN  TUNE\n1  SCAN CHANNELS\n2  SLOT TO HEAR\n3  FOLLOW TRUNKING\n4  TEXT MESSAGES\n7/8  WIRE LEVEL\nEXIT  STOP/LEAVE\nVOICE ON THE SPEAKER\nNEEDS THE WIRE MOD");

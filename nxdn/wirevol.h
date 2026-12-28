@@ -4,6 +4,7 @@
 // ear; below it 3 dB a step off the gain, above it 4 more of the DAC's 15.
 #ifndef WIREVOL_H
 #define WIREVOL_H
+#include "app/audiolink.h"
 #include "app/appdata.h"
 #include "driver/extflash.h"
 
@@ -13,6 +14,9 @@
 #define APP_RxInternal() false
 #endif
 static bool s_wv_internal, s_wv_busy;
+
+// No voice can come: the internal input has the speaker's converter. With Listen on (the web page) it goes to the phone.
+static bool wv_mute(void) { return s_wv_internal && !AUDIO_On(); }
 
 static bool wv_start(WireTap_t tap)
 {
@@ -24,7 +28,7 @@ static bool wv_start(WireTap_t tap)
 	}
 	s_wv_internal = APP_RxInternal();
 	if (s_wv_internal && gAppMode)
-		APP_ModeSay("INT DATA: NO SPEECH", COLOR_INFO);
+		APP_ModeSay(AUDIO_On() ? "VOICE TO THE PHONE" : "NO WIRE MOD: NO VOICE", COLOR_WARN);   // Listen on the web page
 	return true;
 }
 
@@ -95,18 +99,27 @@ static void wv_save(void)                                // on leaving: a write 
 		s_wv_kept = s_wv;
 }
 
+// Without the wire there is no sound of our own to spoil, and the internal input is weak: always the loudest. At 5 a P25 control channel
+// lost twice as many frames as at 9 (one NRF radio, 2026-12-28).
 static void wv_set(void)
 {
-	uint16_t r = (uint16_t)(s_wv > 5u ? 0xB3AFu + (s_wv - 5u) * 4u : 0xB3B0u - (5u - s_wv) * 0x60u);
+	uint16_t r = s_wv_internal ? 0xB3BFu : (uint16_t)(s_wv > 5u ? 0xB3AFu + (s_wv - 5u) * 4u : 0xB3B0u - (5u - s_wv) * 0x60u);
 
 	if (BK4819_ReadRegister(0x48) != r)
 		BK4819_WriteRegister(0x48, r);
+}
+
+static char *wv_line(char *o)                            // the end of the keys' row; o[0] is 0 on the internal input: the row is all this
+{
+	return s_wv_internal ? Put(o, AUDIO_On() ? "VOICE TO THE PHONE" : "VOICE NEEDS WIRE MOD") : PutInt(Put(o, "7/8 IN "), s_wv);
 }
 
 static bool wv_key(KEY_Code_t k, bool on)                // on: the app holds the receiver, so it is heard at once
 {
 	if (k != KEY_7 && k != KEY_8)
 		return false;
+	if (s_wv_internal)
+		return true;
 	if (k == KEY_8 ? s_wv < 9u : s_wv > 1u)
 		s_wv += k == KEY_8 ? 1u : 0xFFu;
 	if (on)

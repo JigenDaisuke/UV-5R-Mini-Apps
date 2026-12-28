@@ -103,7 +103,7 @@ void P2_Control(const uint8_t *m, unsigned n)            // Phase 2's messages s
 
 void DV_Voice(const uint8_t *bits)
 {
-	if (s_wv_internal || !s_vq)
+	if (wv_mute() || !s_vq)
 		return;
 	if (s_vin - s_vout >= VQ) {
 		s_vlost++;
@@ -476,6 +476,7 @@ static bool command(const char *s0)
 // ---- on the radio ----
 static void enter(void)
 {
+	wc_open("P25-P2", true);
 	wv_load("P25-P2");
 	APP_HoldSaves(true);
 	APP_OwnSide();
@@ -555,7 +556,7 @@ static AppsResult_t tick(bool full)
 	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear("P25-P2", s_wv_busy ? "BUSY" : s_wv_internal ? "INT DATA" : s_wc == WC_NONE ? wc_title() : "WIRE RX");
+		Clear("P25-P2", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	follow_turn(false);
@@ -598,7 +599,7 @@ static AppsResult_t tick(bool full)
 		}
 		break;
 	case 9:
-		PutInt(Put(b, "5HOLD 6SKIP 7/8 IN "), s_wv);
+		wv_line(s_wv_internal ? b : Put(b, "5HOLD 6SKIP "));
 		break;
 	default: {
 		unsigned i = s_row - 4u;
@@ -615,4 +616,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("P25-P2", enter, key, tick, leave,
-            "TUNE TO THE CONTROL\nCHANNEL, THEN MENU\nUP/DN  TUNE\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  INPUT LEVEL\nEXIT  STOP/LEAVE\nINT DATA: NO SPEECH");
+            "TUNE TO THE CONTROL\nCHANNEL, THEN MENU\nUP/DN  TUNE\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  WIRE LEVEL\nEXIT  STOP/LEAVE\nVOICE ON THE SPEAKER\nNEEDS THE WIRE MOD");

@@ -105,7 +105,7 @@ void C4FM_Voice(const uint8_t bits[18])
 	static const char H[] = "0123456789ABCDEF";
 	char b[44], *o = b;
 
-	if (!s_wv_internal && s_play && !s_enc && s_vq) {
+	if (!wv_mute() && s_play && !s_enc && s_vq) {
 		if (s_vin - s_vout < VQ) {
 			for (unsigned i = 0; i < 18u; i++)
 				s_vq[s_vin % VQ][i] = bits[i];
@@ -672,8 +672,8 @@ static bool command(const char *s0)
 		return true;
 	}
 	case 'v':
-		if (s_wv_internal) {
-			MON_Line("@v INT DATA");
+		if (wv_mute()) {
+			MON_Line("@v NO VOICE: NO WIRE MOD");
 			return true;
 		}
 		s_play = !s_play;
@@ -835,6 +835,8 @@ static void vm_start(void)
 
 static void enter(void)
 {
+	if (!gAppMode)
+		wc_open("P25", true);
 	wv_load("P25");
 	if (gAppMode) {                                       // as the main screen's mode
 		vm_start();
@@ -981,7 +983,7 @@ static AppsResult_t tick(bool full)
 	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear("P25", s_wv_busy ? "BUSY" : s_wv_internal ? "INT DATA" : s_wc == WC_NONE ? wc_title() : "WIRE RX");
+		Clear("P25", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_mode == 4u && s_rx)
@@ -1030,7 +1032,7 @@ static AppsResult_t tick(bool full)
 			PutInt(Put(PutInt(Put(b, "MSGS "), (int)gP25.msgs), " CALLS "), (int)gP25.grants);
 		break;
 	case 9:
-		PutInt(Put(Put(b, s_mode == 3u ? "5HOLD 6SKIP" : s_inv ? "*FLIPPED" : "*NORMAL"), "  7/8 IN "), s_wv);
+		wv_line(s_wv_internal ? b : Put(b, s_mode == 3u ? "5HOLD 6SKIP  " : s_inv ? "*FLIPPED  " : "*NORMAL  "));
 		break;
 	default:
 		if (s_mode == 3u || s_mode == 4u) {
@@ -1057,4 +1059,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("P25", enter, key, tick, leave,
-            "MENU  LISTEN HERE\nUP/DN  TUNE\n1  SCAN AND SITES\n2  SWEEP 5 MHZ UP\n3  FOLLOW CALLS\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  INPUT LEVEL\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nINT DATA: NO SPEECH");
+            "MENU  LISTEN HERE\nUP/DN  TUNE\n1  SCAN AND SITES\n2  SWEEP 5 MHZ UP\n3  FOLLOW CALLS\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  WIRE LEVEL\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nVOICE ON THE SPEAKER\nNEEDS THE WIRE MOD");

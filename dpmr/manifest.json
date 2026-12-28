@@ -1,10 +1,10 @@
 {
-  "warning": "Decoded speech requires the PC6 wire. Older systems only support WIRE.",
+  "warning": "No voice from the speaker without the wire mod: a radio without it shows call details. With Listen on, the voice goes to a phone (not yet tried with a real call).",
   "name": "DPMR",
   "title": "dPMR",
   "version": "1.4",
   "category": "Listen",
-  "description": "Shows the caller, destination and channel code for dPMR. Scrambled calls stay silent. MENU listens. Key 1 scans memory channels and stays on a call. Also available under MODULATION. Receive only. INTERNAL reads call details without soldering. WIRE adds decoded speech.",
+  "description": "Shows the caller, destination and channel code for dPMR. Scrambled calls stay silent. MENU listens. Key 1 scans memory channels and stays on a call. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [
     "dpmr.c",
     "dvapp.h",
@@ -26,6 +26,6 @@
     "wirecheck.h"
   ],
   "needs": "SYS_Feature",
-  "news": "RX AUDIO can read call details with INTERNAL. Select WIRE for decoded speech.",
+  "news": "Looks for the wire mod when it opens and uses it. Without the mod it now shows call details, with no voice from the speaker.",
   "picture": "dpmr.png"
 }

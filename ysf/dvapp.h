@@ -51,7 +51,7 @@ void DV_Voice(const uint8_t *bits)
 {
 	s_got_ms = ms();
 	s_got = true;
-	if (!s_wv_internal && s_vq && !gDv.sealed) {
+	if (!wv_mute() && s_vq && !gDv.sealed) {
 		if (s_vin - s_vout < VQ) {
 			for (unsigned i = 0; i < DV_VB; i++)
 				s_vq[s_vin % VQ][i] = bits[i];
@@ -487,6 +487,8 @@ static uint32_t s_next;
 
 static void enter(void)
 {
+	if (!gAppMode)
+		wc_open(DV_NAME, true);
 	wv_load(DV_NAME);
 	s_on = s_run = s_scan = s_cont = s_stream = false;
 	if (gAppMode) {                                      // as the main screen's mode
@@ -548,7 +550,7 @@ static AppsResult_t tick(bool full)
 	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear(DV_NAME, s_wv_busy ? "BUSY" : s_wv_internal ? "INT DATA" : s_wc == WC_NONE ? wc_title() : "WIRE RX");
+		Clear(DV_NAME, s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_scan)
@@ -578,7 +580,7 @@ static AppsResult_t tick(bool full)
 			Put(PutInt(Put(o, " LAST "), (int)(ago < 60u ? ago : ago / 60u)), ago < 60u ? " S AGO" : " MIN AGO");
 		break;
 	case 8: Put(b, gDvInvert ? "* LEVELS: FLIPPED" : "* LEVELS: NORMAL"); break;
-	case 9: PutInt(Put(Put(b, s_scan ? "EXIT STOPS" : "1 SCANS"), "  7/8 IN "), s_wv); break;
+	case 9: wv_line(s_wv_internal ? b : Put(b, s_scan ? "EXIT STOPS  " : "1 SCANS  ")); break;
 	default:
 		if (s_rx)
 			MODE_Line(s_row, b);

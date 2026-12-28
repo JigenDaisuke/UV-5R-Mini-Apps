@@ -235,7 +235,8 @@ static void enter(void)
 	for (unsigned i = 0; i < RING; i++)
 		s_m->ring[i] = EMPTY;
 	decoder((uint8_t)SYSTEM_Raw());      // an id the phone has not just seen: it would go on with that picture
-	wc_look(!APP_RxInternal());          // check PC6 before Bluetooth and capture, only on WIRE
+	wc_open("SSTV", false);              // before Bluetooth and capture
+	wc_look(!APP_RxInternal());
 	(void)BLE_Start();                   // before the samples run: it takes a while. Without it the display still works
 	keep();
 
