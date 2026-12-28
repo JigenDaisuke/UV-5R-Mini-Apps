@@ -1,0 +1,13 @@
+{
+  "name": "RAILROAD",
+  "title": "Railroad",
+  "version": "1.0",
+  "author": "@TrimbleSoftware",
+  "category": "Listen",
+  "description": "The analog railroad channels of the Association of American Railroads, 001-097 and 107-196. Scans them for a train talking, with the radio's own squelch. Receive only; NXDN digital channels can't be heard.",
+  "source": "railroad.c",
+  "picture": "railroad.png",
+  "needs": "SYS_Feature",
+  "system": "1.0.22",
+  "warning": "New: tested with a simulated receiver on a PC, not on a radio yet."
+}
