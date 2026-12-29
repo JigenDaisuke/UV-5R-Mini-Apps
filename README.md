@@ -41,6 +41,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [OK FREQS](okfreq) | Czech frequencies: calling, OK0 repeaters with shift and tone, shared channels, PMR446, air | Tools |
 | [PAGER](pager-decoder) | **Experimental.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 at the same time, no wire needed. As modes too | Listen |
 | [REFLEX](reflex) | how fast are you | Games |
+| [RAILROAD](railroad) | the analog railroad channels of the AAR (US and Canada), scanned with the radio's squelch; receive only | Listen |
 | [RNS TNC](rns_tnc) | **Experimental; TX and cable/BLE links bench-tested; 1200/2200 RX with own 2x-sampling decoder and FX.25.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Digital |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
