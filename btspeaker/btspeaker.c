@@ -2,9 +2,7 @@
  * out on the FM broadcast band (a system built with ENABLE_APP_FMTX; a few centimeters, there is no antenna on that pin).
  * The host side is here: btc.c (HCI and pairing), sink.c (SDP, L2CAP, AVDTP), sbcdec.c (the decoder). The packets wait in a ring of about
  * a quarter of a second, so a late one is not heard. The phone's clock and ours differ: the sound is played a little faster or slower to
- * keep that ring half full.
- * Beside the sound the same link has a serial port (rfcomm.c) for the remote control (web/remote.html). A phone pairs without a code, so the
- * radio asks before a new one may control it; a phone that pairs again is new, as anybody can take its address. */
+ * keep that ring half full. */
 #include "app/userapp.h"
 #include "app/monitor.h"
 #include "bt/bt.h"
@@ -14,10 +12,9 @@
 #include "store/name.h"
 #include "btc.h"
 #include "sink.h"
-#include "rfcomm.h"
 #include "sbcdec.h"
 
-#define APP_VERSION "0.3"
+#define APP_VERSION "0.4"
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "FMRX_Source"
 #define APP_RESIDENT 1                   /* for the RAM: 12 KB of its own, and the Bluetooth library makes do with fewer buffers */
@@ -28,7 +25,7 @@
 #define NPAIR 4u
 
 typedef struct { uint8_t addr[6], key[16]; } Pair_t;
-typedef struct { uint8_t n, vol, fm, pwr; uint16_t f10, ctl; Pair_t d[NPAIR]; } Cfg_t;   /* f10: the FM frequency in 100 kHz; ctl: bit i, phone i may control the radio */
+typedef struct { uint8_t n, vol, fm, pwr; uint16_t f10, spare; Pair_t d[NPAIR]; } Cfg_t;   /* f10: the FM frequency in 100 kHz */
 _Static_assert(sizeof(Cfg_t) <= 256, "what an app can keep");
 
 typedef struct {
@@ -56,12 +53,6 @@ static volatile uint32_t s_step = 60211u, s_ph, s_asked;   /* 16.16 samples of o
 static volatile bool s_run;
 static uint32_t s_t0, s_quiet_t, s_draw_t, s_saved_t;
 static uint8_t  s_was;
-static uint8_t  s_peer[6];               /* the phone on the link */
-enum { CTL_NONE, CTL_ASK, CTL_ON, CTL_NO };
-static uint8_t  s_ctl, s_hold[64], s_hold_n;   /* the serial port; what came before the answer */
-static uint32_t s_ask_t;                 /* the last answer or question */
-static bool     s_denied;
-#define ASK_MS 30000u                    /* to answer, and before a phone that was told no may ask again */
 
 /* ---- the sound out: in an interrupt */
 static void source(int16_t *o, uint32_t n)
@@ -246,16 +237,7 @@ static bool hook_evt(const uint8_t *p, uint16_t n)
 
 static int h_cmd(const uint8_t *p, uint16_t n) { return BT_HciSend(1, p, n); }
 static int h_acl(const uint8_t *p, uint16_t n) { return BT_HciSend(2, p, n); }
-
-static void h_rx(const uint8_t *d, uint16_t n)
-{
-	if (s_ctl == CTL_ON)
-		MON_BtReceive(d, n);             /* kept there, and done after our tick */
-	else
-		for (; n && s_hold_n < sizeof s_hold; n--)
-			s_hold[s_hold_n++] = *d++;
-}
-
+static void h_rx(const uint8_t *d, uint16_t n) { (void)d; (void)n; }
 static const BtcHost_t HOST = { h_cmd, h_acl, h_rx };
 
 /* ---- the paired phones */
@@ -278,25 +260,15 @@ static void key_for(const uint8_t *addr)
 	BTC_SetKey(addr, 0);
 }
 
-static unsigned find(const uint8_t *addr)
+static void keep(const uint8_t *addr, const uint8_t *key)
 {
 	unsigned i = 0;
 
 	while (i < s_cfg.n && !same(s_cfg.d[i].addr, addr))
 		i++;
-	return i;
-}
-
-static void keep(const uint8_t *addr, const uint8_t *key)
-{
-	unsigned i = find(addr), above;
-
 	if (i == s_cfg.n && s_cfg.n < NPAIR)
 		s_cfg.n++;
-	i = i < NPAIR ? i : NPAIR - 1u;
-	above = s_cfg.ctl & ~((2u << i) - 1u);   /* those behind it stay, those before it move on, and it has to be let in again */
-	s_cfg.ctl = (uint16_t)(above | (s_cfg.ctl & ((1u << i) - 1u)) << 1);
-	for (; i; i--)
+	for (i = i < NPAIR ? i : NPAIR - 1u; i; i--)
 		s_cfg.d[i] = s_cfg.d[i - 1u];    /* the newest first, the oldest makes room */
 	memcpy(s_cfg.d[0].addr, addr, 6);
 	memcpy(s_cfg.d[0].key, key, 16);
@@ -320,93 +292,9 @@ static void drain(void)
 				key_for(b + 2);
 			if (b[0] == 0x18 && n >= 24u)
 				keep(b + 2, b + 8);
-			if (b[0] == 0x03 && n >= 13u && !b[2] && !BTC_Linked())
-				memcpy(s_peer, b + 5, 6);
 			BTC_Event(b, (uint16_t)n);
 		} else
 			BTC_Acl(b, (uint16_t)n);
-	}
-}
-
-/* ---- the remote control over the serial port */
-static void pump(void);
-
-/* the system's lines for the phone (BT_ClassicLink) */
-static int ctl_send(const uint8_t *d, uint16_t len)
-{
-	bool now = (len & BT_CLASSIC_NOW) != 0;
-	uint32_t t0 = SYSTEM_Ms();
-	BT_LeReport_t r;
-
-	len &= (uint16_t)~BT_CLASSIC_NOW;
-	while (len) {
-		int k;
-
-		if (!SPP_Open())
-			return -1;
-		k = SPP_Write(d, len);
-		d += k;
-		len = (uint16_t)(len - k);
-		if (!len)
-			break;
-		if (k)
-			now = false;                 /* the rest of it has to go too */
-		else if (now)
-			return 1;
-		if (SYSTEM_Ms() - t0 > 2000u)
-			return -1;
-		(void)BT_LePoll(&r);             /* runs the controller and pump, for the phone's credits */
-	}
-	return 0;
-}
-
-static void ctl_set(uint8_t to)
-{
-	if (to == s_ctl)
-		return;
-	s_ctl = to;
-	s_redraw = true;
-	if (to != CTL_NONE)
-		s_ask_t = SYSTEM_Ms();
-	BT_ClassicLink(to == CTL_ON ? ctl_send : 0, pump);
-	if (to == CTL_ON && s_hold_n)
-		MON_BtReceive(s_hold, s_hold_n);
-	if (to != CTL_ASK)
-		s_hold_n = 0;
-}
-
-static void ctl_answer(bool yes)
-{
-	unsigned i = find(s_peer);
-
-	if (yes && i < s_cfg.n) {            /* for good */
-		s_cfg.ctl |= (uint16_t)(1u << i);
-		s_dirty = true;
-	}
-	ctl_set(yes ? CTL_ON : CTL_NO);
-	s_denied = !yes;
-	if (!yes)
-		RFC_Close();
-}
-
-static void ctl_tick(void)
-{
-	RFC_Tick();
-	if (!SPP_Open()) {
-		ctl_set(CTL_NONE);
-		return;
-	}
-	if (s_ctl == CTL_NONE) {
-		unsigned i = find(s_peer);
-
-		if (s_denied && SYSTEM_Ms() - s_ask_t < ASK_MS) {
-			RFC_Close();
-			return;
-		}
-		s_denied = false;
-		ctl_set(i < s_cfg.n && (s_cfg.ctl & 1u << i) ? CTL_ON : CTL_ASK);
-	} else if (s_ctl == CTL_ASK && SYSTEM_Ms() - s_ask_t > ASK_MS) {
-		ctl_answer(false);
 	}
 }
 
@@ -453,7 +341,6 @@ static void pump(void)
 		return;
 	gBtRaw.links = BTC_Linked();
 	drain();
-	ctl_tick();
 	st = SINK_State();
 	if (st != s_was) {
 		s_redraw = true;
@@ -492,7 +379,7 @@ static void save(void)
 /* !app over the cable: how it goes */
 static bool info(const char *args)
 {
-	char b[230], *o = b;
+	char b[220], *o = b;
 
 	(void)args;
 	o = Put(o, "@s st ");      o = PutInt(o, SINK_State());
@@ -505,7 +392,6 @@ static bool info(const char *args)
 	o = Put(o, " ms ");     o = PutInt(o, (int)(SYSTEM_Ms() - s_t0));
 	o = Put(o, " fs ");     o = PutInt(o, s_fs);
 	o = Put(o, " step ");   o = PutInt(o, (int)s_step);
-	o = Put(o, " ctl ");    o = PutInt(o, s_ctl);
 	*o = 0;
 	MON_Line(b);
 	return true;
@@ -522,9 +408,6 @@ static void enter(void)
 	s_pw = s_pr = 0;
 	s_frames = s_lost = s_bad = s_gaps = 0;
 	s_was = SINK_IDLE;
-	s_ctl = CTL_NONE;
-	s_denied = false;
-	s_hold_n = 0;
 	s_redraw = true;
 	s_saved_t = SYSTEM_Ms() - 6000u;
 	if (!st || st->load(1, &s_cfg, sizeof s_cfg) != sizeof s_cfg || s_cfg.n > NPAIR || s_cfg.vol > 10u || s_cfg.f10 < 875u || s_cfg.f10 > 1080u ||
@@ -591,10 +474,6 @@ static AppsResult_t key(KEY_Code_t k)
 	bool again = false;
 
 	s_redraw = true;
-	if (s_ctl == CTL_ASK && (k == KEY_ACT_EXIT || k == KEY_EXIT || k == KEY_MENU)) {
-		ctl_answer(k == KEY_MENU);
-		return APPS_STAY;
-	}
 	if (k == KEY_ACT_EXIT)
 		return APPS_EXIT;
 	if (!W)
@@ -639,16 +518,9 @@ static void draw(void)
 		line(4, s_classic ? "AND TRY AGAIN" : "CLASSIC BLUETOOTH", COLOR_WARN);
 		return;
 	}
-	if (s_ctl == CTL_ASK) {
-		line(0, "MAY THIS PHONE", COLOR_WARN);
-		line(1, "CONTROL THE RADIO?", COLOR_WARN);
-		line(2, "MENU: YES  EXIT: NO", COLOR_TEXT);
-	} else {
-		line(0, "ON YOUR PHONE OR PC", COLOR_DIM);
-		line(1, "CONNECT TO", COLOR_DIM);
-		line(2, gRadioName, COLOR_TEXT);
-	}
-	line(3, s_ctl == CTL_ON ? "REMOTE CONTROL ON" : "", COLOR_INFO);
+	line(0, "ON YOUR PHONE OR PC", COLOR_DIM);
+	line(1, "CONNECT TO", COLOR_DIM);
+	line(2, gRadioName, COLOR_TEXT);
 	line(4, st == SINK_STREAM ? "PLAYING" : st >= SINK_CONFIG ? "CONNECTED, PAUSED" : st == SINK_LINK ? "CONNECTING" : "WAITING", st == SINK_STREAM ? COLOR_RX : COLOR_INFO);
 	o = Put(b, "VOLUME  ");
 	o = PutInt(o, s_cfg.vol);

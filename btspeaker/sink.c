@@ -1,23 +1,19 @@
 /* Open-UV5R-Mini: an A2DP sink, the host side of a Bluetooth speaker (sink.h). Written from the Bluetooth specifications (L2CAP, SDP, AVDTP, A2DP);
  * the SDP server is the one of AUDIO LINK. */
 #include "sink.h"
-#include "rfcomm.h"
 
 #define CID_SIG   1u
 #define LCID_SIG  0x40u
 #define LCID_SDP  0x42u
 #define PSM_SDP   1u
-#define LCID_SER  0x43u
 #define PSM_AVDTP 0x19u
-#define PSM_RFCOMM 3u
 #define SEID      1u
 
 typedef struct { uint16_t lcid, rcid, mtu; uint8_t st; bool our_ack, peer_cfg; } Ch_t;   /* st: 0 free, 2 configuring, 3 open */
-static Ch_t s_sig = { .lcid = LCID_SIG }, s_med = { .lcid = SINK_CID_MEDIA }, s_sdp = { .lcid = LCID_SDP }, s_ser = { .lcid = LCID_SER };
-static uint8_t  s_ser_id;                /* the request for the serial channel that waits for encryption */
+static Ch_t s_sig = { .lcid = LCID_SIG }, s_med = { .lcid = SINK_CID_MEDIA }, s_sdp = { .lcid = LCID_SDP };
 static const SppHost_t *s_h;
 static uint16_t s_handle;
-static bool     s_up, s_secure;
+static bool     s_up;
 static uint8_t  s_ident, s_state, s_conf[4];
 static uint8_t  s_rx[200], s_tx[200];
 static uint16_t s_rx_n, s_rx_need;
@@ -53,7 +49,7 @@ static void l2_config_req(Ch_t *c)
 	sig(0x04, ++s_ident ? s_ident : ++s_ident, b, 8);
 }
 
-/* ------------------------------------------------------------------------------------------------- SDP: two records, "audio sink" */
+/* ------------------------------------------------------------------------------------------------- SDP: one record, "audio sink" */
 static const uint8_t REC[] = {
 	0x09, 0x00, 0x00, 0x0A, 0x00, 0x01, 0x00, 0x01,
 	0x09, 0x00, 0x01, 0x35, 0x03, 0x19, 0x11, 0x0B,
@@ -63,95 +59,65 @@ static const uint8_t REC[] = {
 	0x09, 0x03, 0x11, 0x09, 0x00, 0x02,  /* a speaker */
 };
 
-static const uint8_t REC2[] = {              /* and the serial port of the remote control */
-	0x09, 0x00, 0x00, 0x0A, 0x00, 0x01, 0x00, 0x02,
-	0x09, 0x00, 0x01, 0x35, 0x03, 0x19, 0x11, 0x01,
-	0x09, 0x00, 0x04, 0x35, 0x0C, 0x35, 0x03, 0x19, 0x01, 0x00, 0x35, 0x05, 0x19, 0x00, 0x03, 0x08, SPP_CHANNEL,
-	0x09, 0x00, 0x05, 0x35, 0x03, 0x19, 0x10, 0x02,
-	0x09, 0x00, 0x06, 0x35, 0x09, 0x09, 0x65, 0x6E, 0x09, 0x00, 0x6A, 0x09, 0x01, 0x00,
-	0x09, 0x00, 0x09, 0x35, 0x08, 0x35, 0x06, 0x19, 0x11, 0x01, 0x09, 0x01, 0x02,
-	0x09, 0x01, 0x00, 0x25, 0x06, 'R', 'E', 'M', 'O', 'T', 'E',
-};
-static const struct { const uint8_t *d; uint8_t n; uint16_t u[5]; } RECS[2] = {
-	{ REC,  sizeof REC,  { 0x110Bu, 0x0100u, 0x0019u, 0x1002u, 0x110Du } },
-	{ REC2, sizeof REC2, { 0x1101u, 0x0100u, 0x0003u, 0x1002u, 0x1101u } },
-};
-
-/* is every UUID of the search (a list of 2, 4 or 16 byte ones) in record r? */
-static bool sdp_wanted(unsigned r, const uint8_t *p, uint16_t n)
+/* does the search ask for something the record holds? (16 bit UUIDs; anything longer is taken as yes) */
+static bool sdp_wanted(const uint8_t *p, uint16_t n)
 {
-	static const uint8_t BASE[12] = { 0, 0, 0x10, 0, 0x80, 0, 0, 0x80, 0x5F, 0x9B, 0x34, 0xFB };
+	static const uint16_t OURS[] = { 0x110Bu, 0x0100u, 0x0019u, 0x1002u, 0x110Du };
 
-	for (uint16_t i = 2, len; i < n; i = (uint16_t)(i + 1u + len)) {
-		const uint8_t *u = p + i + 1;
-		bool in = false;
-
-		len = p[i] == 0x19u ? 2u : p[i] == 0x1Au ? 4u : 16u;
-		if ((len == 16u && p[i] != 0x1Cu) || i + 1u + len > n)
-			return false;
-		if (len > 2u) {
-			if (u[0] || u[1])
-				return false;
-			for (unsigned k = 0; len == 16u && k < 12u; k++)
-				if (u[4 + k] != BASE[k])
-					return false;
-			u += 2;
-		}
-		for (unsigned k = 0; k < 5u; k++)
-			in = in || (uint16_t)(u[0] << 8 | u[1]) == RECS[r].u[k];
-		if (!in)
-			return false;
+	for (uint16_t i = 2; i < n; i = (uint16_t)(i + 3u)) {
+		if (p[i] != 0x19u || i + 3u > n)
+			return true;
+		for (unsigned k = 0; k < sizeof OURS / sizeof OURS[0]; k++)
+			if ((uint16_t)(p[i + 1] << 8 | p[i + 2]) == OURS[k])
+				return true;
 	}
-	return n > 2u;
+	return false;
 }
 
 /* The answer keeps to the frame the other side takes (48 bytes for some headsets) and to the byte count it asked for; what is left is
  * fetched with the continuation state (our offset). A longer answer is thrown away, and the headset waits 30 seconds for another. */
 static void sdp_pdu(const uint8_t *d, uint16_t n)
 {
-	static uint8_t all[sizeof REC + sizeof REC2 + 6];
+	static uint8_t all[sizeof REC + 4];
 	uint16_t total, max, off = 0, room, chunk, m, at, pl;
 	uint8_t pid;
 
-	if (n < 8u || (d[0] != 0x04u && d[5] != 0x35u))
+	if (n < 8u || (d[0] != 0x04u && d[5] != 0x35u))   /* the attribute request has a record handle there */
 		return;
 	pid = d[0];
 	s_tx[5] = d[1];
 	s_tx[6] = d[2];
-	pl = (uint16_t)(d[6] + 2u);                /* the search pattern */
-	if (pid != 0x04u && pl > n - 5u)
-		return;
-	if (pid == 0x02u) {                        /* service search: the records' handles */
+	pl = (uint16_t)(d[6] + 2u);                /* the search pattern, or the start of the record handle */
+	if (pid == 0x02u) {                        /* service search: one record, its handle, or none */
+		bool ours = sdp_wanted(d + 5, pl <= n - 5u ? pl : (uint16_t)(n - 5u));
+
 		s_tx[4] = 0x03;
+		s_tx[9] = 0; s_tx[10] = ours; s_tx[11] = 0; s_tx[12] = ours;
 		at = 13;
-		for (unsigned r = 0; r < 2u; r++)
-			if (sdp_wanted(r, d + 5, pl)) {
-				mcopy(s_tx + at, RECS[r].d + 4, 4);
-				at = (uint16_t)(at + 4u);
-			}
-		s_tx[9] = s_tx[11] = 0;
-		s_tx[10] = s_tx[12] = (uint8_t)((at - 13u) / 4u);
+		if (ours) {
+			s_tx[13] = 0; s_tx[14] = 1; s_tx[15] = 0; s_tx[16] = 1;
+			at = 17;
+		}
 		s_tx[at++] = 0;
 		m = (uint16_t)(at - 9u);
 	} else if (pid == 0x04u || pid == 0x06u) { /* service attributes, or search and attributes (a list of lists) */
-		all[0] = 0x35;
-		total = 2;
-		if (pid == 0x06u)
+		if (pid == 0x06u) {
+			bool ours = sdp_wanted(d + 5, pl <= n - 5u ? pl : (uint16_t)(n - 5u));
+
 			at = (uint16_t)(5u + pl);
-		else
+			all[0] = 0x35;
+			all[1] = ours ? (uint8_t)(sizeof REC + 2u) : 0;
+			all[2] = 0x35;
+			all[3] = (uint8_t)sizeof REC;
+			mcopy(all + 4, REC, sizeof REC);
+			total = ours ? (uint16_t)(sizeof REC + 4u) : 2u;
+		} else {
 			at = 9;                            /* after the record handle */
-		for (unsigned r = 0; r < 2u; r++) {
-			if (pid == 0x06u) {
-				if (!sdp_wanted(r, d + 5, pl))
-					continue;
-				all[total++] = 0x35;
-				all[total++] = RECS[r].n;
-			} else if (n < 9u || d[8] != r + 1u)
-				continue;
-			mcopy(all + total, RECS[r].d, RECS[r].n);
-			total = (uint16_t)(total + RECS[r].n);
+			all[0] = 0x35;
+			all[1] = (uint8_t)sizeof REC;
+			mcopy(all + 2, REC, sizeof REC);
+			total = (uint16_t)(sizeof REC + 2u);
 		}
-		all[1] = (uint8_t)(total - 2u);
 		if (at + 4u > n)
 			return;
 		max = (uint16_t)(d[at] << 8 | d[at + 1]);
@@ -285,18 +251,7 @@ static void avdtp_rx(const uint8_t *d, uint16_t n)
 }
 
 /* ------------------------------------------------------------------------------------------------- L2CAP */
-static Ch_t *by_lcid(uint16_t cid) { return cid == LCID_SIG ? &s_sig : cid == SINK_CID_MEDIA ? &s_med : cid == LCID_SDP ? &s_sdp : cid == LCID_SER ? &s_ser : 0; }
-
-static void l2_answer(const Ch_t *c, uint8_t id, uint16_t scid, uint16_t result)
-{
-	uint8_t b[8];
-
-	put16(b, c ? c->lcid : 0);
-	put16(b + 2, scid);
-	put16(b + 4, result);
-	put16(b + 6, result == 1u);          /* waiting: for the link to be secure */
-	sig(0x03, id, b, 8);
-}
+static Ch_t *by_lcid(uint16_t cid) { return cid == LCID_SIG ? &s_sig : cid == SINK_CID_MEDIA ? &s_med : cid == LCID_SDP ? &s_sdp : 0; }
 
 static void l2_sig(const uint8_t *d, uint16_t n)
 {
@@ -309,15 +264,13 @@ static void l2_sig(const uint8_t *d, uint16_t n)
 		if ((uint32_t)len + 4u > n)
 			return;
 		switch (code) {
-		case 0x02:                       /* a channel to us: SDP, AVDTP twice, its signals first and the sound second, the serial port */
+		case 0x02:                       /* a channel to us: SDP, then AVDTP twice, its signals first and the sound second */
 			if (len < 4u)
 				break;
 			if (get16(p) == PSM_SDP)
 				c = &s_sdp;
 			else if (get16(p) == PSM_AVDTP)
 				c = s_sig.st ? &s_med : &s_sig;
-			else if (get16(p) == PSM_RFCOMM)
-				c = &s_ser;
 			if (c && c->st)
 				c = 0;
 			if (c) {
@@ -326,17 +279,11 @@ static void l2_sig(const uint8_t *d, uint16_t n)
 				c->our_ack = c->peer_cfg = false;
 				c->mtu = c == &s_sdp ? 48u : 672u;
 			}
-			if (c == &s_ser) {
-				RFC_Reset();
-				if (!s_secure) {         /* the remote control only over an encrypted link */
-					s_ser_id = id;
-					l2_answer(c, id, c->rcid, 1);
-					if (s_h && s_h->auth)
-						s_h->auth(s_handle);
-					break;
-				}
-			}
-			l2_answer(c, id, get16(p + 2), c ? 0u : 2u);   /* refused: this PSM is not supported */
+			put16(b, c ? c->lcid : 0);
+			put16(b + 2, get16(p + 2));
+			put16(b + 4, c ? 0u : 2u);   /* refused: this PSM is not supported */
+			put16(b + 6, 0);
+			sig(0x03, id, b, 8);
 			if (c)
 				l2_config_req(c);
 			break;
@@ -373,8 +320,6 @@ static void l2_sig(const uint8_t *d, uint16_t n)
 			c->st = 0;
 			if (c == &s_sig || c == &s_med)
 				s_state = SINK_LINK;
-			if (c == &s_ser)
-				RFC_Reset();
 			break;
 		case 0x08:                       /* echo */
 			if (len <= 64u)
@@ -394,35 +339,22 @@ static void l2_sig(const uint8_t *d, uint16_t n)
 }
 
 /* ------------------------------------------------------------------------------------------------- the SPP_ interface that btc.c uses */
-void SPP_Init(const SppHost_t *host) { s_h = host; s_up = s_secure = false; s_state = SINK_IDLE; s_ser.st = 0; RFC_Reset(); }
-
-void SPP_Secure(bool on)
-{
-	s_secure = on;
-	if (!on || !s_up || !s_ser.st || !s_ser_id)
-		return;
-	l2_answer(&s_ser, s_ser_id, s_ser.rcid, 0);
-	s_ser_id = 0;
-	l2_config_req(&s_ser);
-}
+void SPP_Init(const SppHost_t *host) { s_h = host; s_up = false; s_state = SINK_IDLE; }
+void SPP_Secure(bool on) { (void)on; }   /* the phone sees to it before it opens a channel */
 
 void SPP_LinkUp(uint16_t handle)
 {
 	s_handle = handle;
 	s_up = true;
-	s_secure = false;
-	s_sig.st = s_med.st = s_sdp.st = s_ser.st = 0;
-	s_ser_id = 0;
-	RFC_Reset();
+	s_sig.st = s_med.st = s_sdp.st = 0;
 	s_rx_n = s_rx_need = 0;
 	s_state = SINK_LINK;
 }
 
 void SPP_LinkDown(void)
 {
-	s_up = s_secure = false;
-	s_sig.st = s_med.st = s_sdp.st = s_ser.st = 0;
-	RFC_Reset();
+	s_up = false;
+	s_sig.st = s_med.st = s_sdp.st = 0;
 	s_state = SINK_IDLE;
 }
 
@@ -454,16 +386,10 @@ void SPP_Acl(uint16_t handle, uint8_t flags, const uint8_t *data, uint16_t len)
 		avdtp_rx(s_rx + 4, len);
 	else if (cid == LCID_SDP && s_sdp.st == 3)
 		sdp_pdu(s_rx + 4, len);
-	else if (cid == LCID_SER && s_ser.st == 3)
-		RFC_Frame(s_rx + 4, len);
 }
 
-bool SPP_Open(void) { return s_up && RFC_Open(); }
-int  SPP_Write(const uint8_t *data, uint16_t len) { return SPP_Open() ? RFC_Write(data, len, s_ser.mtu) : 0; }
-
-uint8_t *SINK_Frame(void) { return s_tx + 4; }
-int  SINK_SendSerial(uint16_t n) { return l2send(s_ser.rcid, n); }
-void SINK_Serial(const uint8_t *data, uint16_t n) { if (s_h && s_h->rx) s_h->rx(data, n); }
+bool SPP_Open(void) { return false; }
+int  SPP_Write(const uint8_t *data, uint16_t len) { (void)data; (void)len; return 0; }
 
 uint8_t SINK_State(void) { return s_state; }
 
