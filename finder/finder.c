@@ -1,7 +1,9 @@
 // 2.4G FINDER: how strong one frequency around 2.4 GHz is, big, to walk toward what sends there (a camera, a bug, a lost gadget).
 // Heard with the radio's own Bluetooth receiver (rx24.h). Receive only. It opens on the strongest frequency from 2400 to 2483 MHz.
-// Some hundred short recordings make one reading: the level that one in fifty of them goes over. Wi-Fi, which sends in bursts, is over
-// it that often; Bluetooth devices that hop through the frequency for a moment are not, and with the loudest recording they made it jump.
+// One MHz is not enough: a Wi-Fi signal is 20 MHz wide, and parts of it read 0 to 18 dB in one place and others in the next (reflections,
+// and its own shape). So a reading looks at seven frequencies around the chosen one and takes the power of the best three together.
+// Of each it takes the third loudest of some eighty short recordings: Bluetooth devices hop through a frequency for a moment, and with
+// the loudest recording they made the number jump. A signal on one frequency only reads 5 dB less, everywhere the same.
 #include "app/userapp.h"
 #include "app/monitor.h"
 #include "app/scratch.h"
@@ -18,7 +20,8 @@
 #define PER_TICK  14u
 #define SWEEPS    40u                       // of the search: two seconds or three
 #define ROUND     4u                        // the loudest of so many sweeps is one round
-#define READ_MS   250u
+#define READ_MS   400u
+#define SIDES     7u                        // 6 MHz below to 6 above, in steps of 2
 #define FULL      50                        // dB over the noise: the end of the bar
 #define HIST      124u
 #define GRAPH_Y   82u
@@ -28,8 +31,8 @@ static bool     s_on, s_sound, s_draw;
 static uint8_t  s_max[COLS], s_hist[HIST];  // the search: the loudest of each MHz in this round. The graph: dB, newest last
 static uint16_t s_sum[COLS];                // the rounds together: what is there all the time wins over one loud burst
 static uint8_t  s_mhz, s_pos, s_sweep;      // 2400 + s_mhz; the search runs while s_sweep is not 0
-static uint8_t  s_floor, s_top;             // half dB: the noise, the reading before
-static uint8_t  s_n[128];                   // this reading so far: how many recordings had each level
+static uint8_t  s_floor;                    // half dB: the noise
+static uint8_t  s_best[SIDES][3];           // this reading so far: the three loudest of each frequency, loudest first
 static uint16_t s_avg;                      // half dB over the noise, times 8
 static uint8_t  s_peak;                     // dB
 static uint16_t s_looks;
@@ -39,8 +42,8 @@ static int now_db(void) { return (int)(s_avg + 8u) / 16; }
 
 static void clear(void)
 {
-	for (unsigned i = 0; i < sizeof s_n; i++)
-		s_n[i] = 0;
+	for (unsigned i = 0; i < SIDES; i++)
+		s_best[i][0] = s_best[i][1] = s_best[i][2] = 0;
 	s_looks = 0;
 }
 
@@ -49,7 +52,7 @@ static void fresh(void)
 	for (unsigned i = 0; i < HIST; i++)
 		s_hist[i] = 0;
 	s_avg = 0;
-	s_peak = s_top = 0;
+	s_peak = 0;
 	clear();
 	s_read_at = SYSTEM_Ms();
 	s_draw = true;
@@ -184,17 +187,36 @@ static void frame(void)
 		UI_PrintString(BT_IsConnected() ? "PHONE CONNECTED" : "NO BLUETOOTH", 2, 30, COLOR_WARN, COLOR_BG, 1);
 }
 
-static void reading(void)                    // a quarter of a second is over
+static void put3(uint8_t *b, unsigned v)     // into the three loudest
 {
-	unsigned v = 127, db;
+	for (unsigned i = 0; i < 3u; i++)
+		if (v > b[i]) {
+			unsigned was = b[i];
+			b[i] = (uint8_t)v;
+			v = was;
+		}
+}
 
-	for (unsigned over = s_n[127]; v && over * 50u <= s_looks; over += s_n[v])
-		v--;
+static void reading(void)                    // the time of a reading is over
+{
+	uint8_t top[3] = { 0, 0, 0 };
+	uint32_t sum = 0;
+	unsigned v = 0, db;
+
+	for (unsigned i = 0; i < SIDES; i++)
+		put3(top, s_best[i][2]);
+	for (unsigned i = 0; i < 3u; i++) {      // half dB to power, 6 a doubling, and back
+		unsigned l = top[i] < 120u ? top[i] : 120u;
+		sum += ((6u + l % 6u) << (l / 6u)) * 16u / 6u;
+	}
+	sum /= 3u;
+	while (sum >= 32u) {
+		sum >>= 1;
+		v += 6u;
+	}
+	v += sum > 16u ? (sum - 16u) * 6u / 16u : 0;
 	v = v > s_floor ? v - s_floor : 0;
-
-	// the louder of two readings, so a burst missed once is no hole; then half of the way there
-	s_avg = (uint16_t)((s_avg + (v > s_top ? v : s_top) * 8u + 1u) / 2u);
-	s_top = (uint8_t)v;
+	s_avg = (uint16_t)((s_avg + v * 8u + 1u) / 2u);
 	db = (unsigned)now_db();
 	if (db > s_peak)
 		s_peak = (uint8_t)db;
@@ -220,17 +242,13 @@ static AppsResult_t tick(bool full)
 	if (!s_on)
 		return APPS_STAY;
 	for (unsigned i = 0; i < PER_TICK; i++) {
-		unsigned at = s_sweep ? s_pos : s_mhz, v;
+		unsigned at = s_sweep ? s_pos : s_mhz + s_looks % SIDES * 2u - 6u, v;   // the receiver tunes past both ends of the band
 
 		if (!capture(2400u + at, LOOK))
 			break;
 		v = s_lock ? 0 : level();
 		if (!s_sweep) {
-			s_looks++;
-			if (v > 127u)
-				v = 127;
-			if (s_n[v] < 255u)               // full only at the noise
-				s_n[v]++;
+			put3(s_best[s_looks++ % SIDES], v < 127u ? v : 127u);
 			continue;
 		}
 		if (v > s_max[at])
@@ -247,7 +265,7 @@ static AppsResult_t tick(bool full)
 				found();
 		}
 	}
-	if (!s_sweep && t - s_read_at >= READ_MS && s_looks >= 20u) {
+	if (!s_sweep && t - s_read_at >= READ_MS && s_looks >= 200u) {
 		s_read_at = t;
 		reading();
 	}
