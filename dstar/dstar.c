@@ -1,6 +1,6 @@
 // D-STAR: D-STAR read from the selected RX input and decoded here; the voice (AMBE, by mbelib, ISC: MBELIB-COPYRIGHT) on the
 // speaker. Receive only. dstarrx.c has the frames, dvapp.h the app (shared by four modes).
-#define APP_VERSION "1.4"
+#define APP_VERSION "1.5"
 #define APP_MODES "D-STAR"                                  // MODULATION offers it (system 1.0.16)
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"

@@ -5,6 +5,7 @@
 #ifndef WIREVOL_H
 #define WIREVOL_H
 #include "app/audiolink.h"
+#include "bt/bt.h"
 #include "app/appdata.h"
 #include "driver/extflash.h"
 
@@ -16,7 +17,9 @@
 static bool s_wv_internal, s_wv_busy;
 
 // No voice can come: the internal input has the speaker's converter. With Listen on (the web page) it goes to the phone.
-static bool wv_mute(void) { return s_wv_internal && !AUDIO_On(); }
+// Or to a Bluetooth speaker or headphones, with AUDIO LINK (spare[1] is 0 on a system that does not send the voice there).
+static bool wv_speaker(void) { return gBtRaw.links && gBtRaw.spare[1]; }
+static bool wv_mute(void) { return s_wv_internal && !AUDIO_On() && !wv_speaker(); }
 
 static bool wv_start(WireTap_t tap)
 {
@@ -28,7 +31,7 @@ static bool wv_start(WireTap_t tap)
 	}
 	s_wv_internal = APP_RxInternal();
 	if (s_wv_internal && gAppMode)
-		APP_ModeSay(AUDIO_On() ? "VOICE TO THE PHONE" : "NO WIRE MOD: NO VOICE", COLOR_WARN);   // Listen on the web page
+		APP_ModeSay(AUDIO_On() ? "VOICE TO THE PHONE" : wv_speaker() ? "VOICE TO BLUETOOTH" : "NO WIRE MOD: NO VOICE", COLOR_WARN);   // Listen on the web page
 	return true;
 }
 
@@ -111,7 +114,7 @@ static void wv_set(void)
 
 static char *wv_line(char *o)                            // the end of the keys' row; o[0] is 0 on the internal input: the row is all this
 {
-	return s_wv_internal ? Put(o, AUDIO_On() ? "VOICE TO THE PHONE" : "VOICE NEEDS WIRE MOD") : PutInt(Put(o, "7/8 IN "), s_wv);
+	return s_wv_internal ? Put(o, AUDIO_On() ? "VOICE TO THE PHONE" : wv_speaker() ? "VOICE TO BLUETOOTH" : "VOICE NEEDS WIRE MOD") : PutInt(Put(o, "7/8 IN "), s_wv);
 }
 
 static bool wv_key(KEY_Code_t k, bool on)                // on: the app holds the receiver, so it is heard at once

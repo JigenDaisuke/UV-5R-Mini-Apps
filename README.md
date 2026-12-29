@@ -51,6 +51,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [YSF](ysf) | **Tested on a real radio (NRFB V0.05).** Yaesu System Fusion calls with voice (DN and VW); receive only; **no voice on the speaker without the wire mod** | Listen |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
 | [AUDIO LINK](audiolink) | what the radio hears, to a phone over Bluetooth; press Listen on the Remote tab | Bluetooth |
+| [BT SPEAKER](btspeaker) | the radio as a Bluetooth speaker for a phone or PC, or its sound as an FM broadcast; needs a system with classic Bluetooth | Bluetooth |
 | [BEEP REPLY](beep_reply) | answers with a call sign in Morse after receiving a signal | Tools |
 | [DROP FOUR](dropfour) | four in a row, against the radio or a second player | Games |
 | [FLASH MAP](flashmap) | a read-only map of the external flash, with a hex or text dump | Tools |
@@ -115,6 +116,8 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
 | `news` | what this version brought, in a few words (optional) |
 | `needs` | a system function that an older system may not have (optional) |
 | `system` | the oldest system it installs on, "1.0.18" for example (optional). The site builds it only for that system and newer |
+| `classic` | `true`: it needs classic Bluetooth. The page then installs it only on a radio whose system has it (optional) |
+| `fmtx` | `true`: it can send out on the FM broadcast band. The card says so when the radio's system has that switched off (optional) |
 | `warning` | a warning on the card, with the same link format (optional) |
 | `quiet` | `true`: its keys leave dual watch alone, for games (optional) |
 | `id` | only for the apps that were part of the firmware once |

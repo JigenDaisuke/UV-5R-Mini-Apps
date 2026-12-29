@@ -2,7 +2,7 @@
   "warning": "No voice from the speaker without the wire mod: a radio without it shows call details. With Listen on, the voice goes to a phone (not yet tried with a real call).",
   "name": "P25-P2",
   "title": "P25 Phase 2 (experimental)",
-  "version": "0.2",
+  "version": "0.3",
   "category": "Listen",
   "description": "Experimental P25 Phase 2. Tune to a site's control channel and press MENU to follow calls and see the talkgroup. Skips encrypted calls. Use P25 for Phase 1. Tested on a PC with synthetic calls and a site recording. Live reception is untested. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [
@@ -31,5 +31,5 @@
   ],
   "picture": "p25p2.png",
   "needs": "SYS_Feature",
-  "news": "Looks for the wire mod when it opens and uses it. Without the mod it now shows call details, with no voice from the speaker."
+  "news": "Without the wire mod, the voice also goes to a Bluetooth speaker or headphones connected with AUDIO LINK 2.7. Needs the newest firmware."
 }

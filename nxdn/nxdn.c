@@ -17,7 +17,7 @@
 //   o         the voice on the speaker on / off (on at the start)
 // On the radio: 3 follows the strongest control channel the scan found; 9 switches 48 / 96.
 // On the radio: 1 scans the memory channels round and round, 2 sweeps 450-470 MHz, EXIT stops a scan.
-#define APP_VERSION "2.1"
+#define APP_VERSION "2.2"
 #define APP_MODES "NXDN48,NXDN96"                        // MODULATION offers both (system 1.0.16): gAppModeIdx says which
 #define APP_NEEDS "SYS_Feature"                          // the kept wire volume (and who talks: APP_ModeSay, 1.0.12)
 #include "app/userapp.h"
@@ -1161,7 +1161,7 @@ static AppsResult_t tick(bool full)
 	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear(gNxdn96 ? "NXDN96" : "NXDN48", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
+		Clear(gNxdn96 ? "NXDN96" : "NXDN48", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : wv_speaker() ? "TO BT" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_run)                                           // listening: what came since the last tick, the voice made

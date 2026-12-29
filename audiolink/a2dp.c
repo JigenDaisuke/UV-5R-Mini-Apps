@@ -12,7 +12,7 @@ static const SppHost_t *s_h;
 static uint16_t s_handle;
 static bool     s_up, s_secure, s_go;
 static uint8_t  s_state, s_err, s_rej;
-static uint8_t  s_wanted = 12, s_bitpool, s_freq;
+static uint8_t  s_wanted = 12, s_bitpool, s_bitpool_lo, s_freq;
 static bool     s_joint;
 static bool     s_stereo_want = true, s_stereo;      /* stereo (the same sound twice) when the sink has it: Windows plays mono at half pitch */
 static uint8_t  s_ident, s_label, s_seid;
@@ -156,7 +156,9 @@ static void choose(const uint8_t *caps, uint16_t n)
 	s_joint = s_stereo && (b0 & 1u) != 0;                 /* joint stereo when it has it: the same sound costs half */
 	s_conf[0] = (uint8_t)((s_freq == 2u ? 0x20u : 0x10u) | (s_joint ? 0x01u : s_stereo ? 0x02u : 0x08u));
 	s_conf[1] = 0x10 | 0x04 | 0x01;
-	s_conf[2] = s_conf[3] = s_bitpool;
+	s_bitpool_lo = lo;
+	s_conf[2] = lo;                      /* the frames may be smaller when the link is weak */
+	s_conf[3] = s_bitpool;
 	{
 		uint8_t p[14] = { (uint8_t)(s_seid << 2), (uint8_t)(OUR_SEID << 2), 1, 0, 7, 6, 0, 0, 0, 0, 0, 0 };
 
@@ -555,6 +557,7 @@ uint8_t A2DP_Error(void) { return s_err; }
 uint8_t A2DP_Reject(void) { return s_rej; }
 uint8_t A2DP_Freq(void) { return s_freq; }
 uint8_t A2DP_Bitpool(void) { return s_bitpool; }
+uint8_t A2DP_BitpoolLow(void) { return s_bitpool_lo; }
 void    A2DP_SetWanted(uint8_t bitpool) { s_wanted = bitpool; }
 void    A2DP_SetStereo(bool on) { s_stereo_want = on; }
 bool    A2DP_Stereo(void) { return s_stereo; }

@@ -2,7 +2,7 @@
   "warning": "No voice from the speaker without the wire mod: a radio without it shows call details. With Listen on, the voice goes to a phone (not yet tried with a real call).",
   "name": "D-STAR",
   "title": "D-STAR",
-  "version": "1.4",
+  "version": "1.5",
   "category": "Listen",
   "description": "D-STAR shows the caller, destination, repeater and message, including when joining a call late. Tested with the wire mod on a real radio (NRFB V0.05). MENU listens. Key 1 scans memory channels and stays on a call. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [
@@ -25,6 +25,6 @@
     "wirecheck.h"
   ],
   "needs": "SYS_Feature",
-  "news": "Looks for the wire mod when it opens and uses it. Without the mod it now shows call details, with no voice from the speaker.",
+  "news": "Without the wire mod, the voice also goes to a Bluetooth speaker or headphones connected with AUDIO LINK 2.7. Needs the newest firmware.",
   "picture": "dstar.png"
 }
