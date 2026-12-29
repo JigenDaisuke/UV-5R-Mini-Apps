@@ -629,6 +629,39 @@ static uint32_t s_calls, s_fail;
 static uint8_t s_have;                   /* frames of the next packet that are encoded */
 static uint8_t s_pend;                   /* a whole packet of them, waiting for room in the controller */
 
+/* A weak link (a hand around the radio, the speaker behind a body) sends every packet several times. What waits then grows, and the
+ * sound would be late and lost: fewer bits at once, and back up slowly. */
+static uint8_t  s_pool;                  /* the bitpool now */
+static uint32_t s_pool_t;                /* when it last changed */
+
+static void adapt(bool refused)
+{
+	uint8_t top = A2DP_Bitpool(), low = A2DP_BitpoolLow(), wait = gBtRaw.spare[2];   /* in 16 bytes; 0 on a system without it */
+	uint32_t t = SYSTEM_Ms();
+
+	if (low < 8u)
+		low = 8u;
+	if (low > top)
+		low = top;
+	if (refused || wait > 190u) {
+		s_pool = low;
+		s_pool_t = t + 2000u;
+	} else if (wait > 110u) {
+		if ((int32_t)(t - s_pool_t) + 2000 > 80) {
+			s_pool = (uint8_t)(s_pool * 3u / 4u);
+			if (s_pool < low)
+				s_pool = low;
+			s_pool_t = t + 2000u;
+		}
+	} else if (wait > 60u) {
+		if ((int32_t)(t - s_pool_t) > -500)
+			s_pool_t = t + 500u;         /* not yet */
+	} else if (s_pool < top && (int32_t)(t - s_pool_t) > 0) {
+		s_pool = (uint8_t)(s_pool + 2u > top ? top : s_pool + 2u);
+		s_pool_t = t + 300u;
+	}
+}
+
 static void stream(void)
 {
 	uint32_t fs, due;
@@ -643,6 +676,8 @@ static void stream(void)
 		SBC_Init(&W->enc, A2DP_Freq(), A2DP_Bitpool());
 		SBC_SetStereo(&W->enc, A2DP_Stereo());
 		SBC_SetJoint(&W->enc, A2DP_Joint());
+		s_pool = A2DP_Bitpool();
+		s_pool_t = SYSTEM_Ms();
 		s_freq_seen = 1;
 		s_phase = 0;
 		rs_start(A2DP_Freq() == 3u ? 48000u : 44100u);
@@ -651,6 +686,7 @@ static void stream(void)
 		s_have = s_pend = 0;
 	}
 	s_calls++;
+	adapt(false);
 	each = SBC_FrameSize(&W->enc);
 	fs = A2DP_Freq() == 3u ? 48000u : 44100u;
 	for (unsigned round = 0; round < 100u; round++) {     /* the main loop pass can be slow: send all that is due, as long as the controller takes it */
@@ -674,6 +710,10 @@ static void stream(void)
 			/* 8 frames a packet: the link sends it in pieces of 27 bytes, and at 35 bytes a frame 8 fill 11 pieces exactly.
 			 * Fewer frames a packet left pieces mostly empty, and with the FM radio on the link had no more to give. Each frame is
 			 * encoded as soon as its sound is there: waiting for all 8 kept the FM radio's buffer half full, and it ran over. */
+			if (!s_have) {               /* a packet's frames are all of one size */
+				W->enc.bitpool = s_pool;
+				each = SBC_FrameSize(&W->enc);
+			}
 			count = 8u;
 			if (count * (unsigned)each > sizeof W->frames)
 				count = sizeof W->frames / (unsigned)each;
@@ -697,6 +737,7 @@ static void stream(void)
 			drain();                     /* the controller's word that it took the last ones waits here: 4 packets a pass were too few */
 			if (A2DP_Send(W->frames, s_pend, (uint16_t)each) == 0)
 				goto sent;
+			adapt(true);
 			s_fail++;
 			return;
 		}
@@ -810,7 +851,7 @@ static void pump(void)
 		s_redraw = true;
 	was = st;
 	if (BTC_Linked())
-		s_last_call = SYSTEM_Ms();           /* a link that drops is called again 8 s later */
+		s_last_call = SYSTEM_Ms() - 6500u;   /* a link that drops is called again 1.5 s later, then every 8 s */
 	else if (s_want && SYSTEM_Ms() - s_last_call > 8000u) {
 		s_last_call = SYSTEM_Ms();
 		if (pair_of(W->cur.addr) < 0 && ++s_tries >= NEW_TRIES) {
