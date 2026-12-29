@@ -22,7 +22,7 @@
 #include "app/userapp.h"
 #include "driver/bk4819.h"
 
-#define APP_VERSION "1.0"
+#define APP_VERSION "1.1"
 #define APP_NEEDS   "SYS_Feature"
 
 #define CH_FIRST  1u

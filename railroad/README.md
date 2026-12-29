@@ -4,8 +4,7 @@ Listens to the analog VHF railroad channels of the Association of American Railr
 [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). Receive only. It is made after the firmware's WEATHER app
 and has the same screen, squelch and monitor.
 
-> Version 1.0. An early build has run on a radio; the current scan display and direction keys were tested on a PC with a
-> simulated receiver only.
+> Version 1.1. Tried on a radio by its author.
 
 ## Channels
 
