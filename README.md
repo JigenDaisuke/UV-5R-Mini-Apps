@@ -51,6 +51,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [YSF](ysf) | **Tested on a real radio (NRFB V0.05).** Yaesu System Fusion calls with voice (DN and VW); receive only; **no voice on the speaker without the wire mod** | Listen |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
 | [AUDIO LINK](audiolink) | what the radio hears, to a phone over Bluetooth; press Listen on the Remote tab | Bluetooth |
+| [BT SPEAKER](btspeaker) | the radio as a Bluetooth speaker for a phone or PC, or its sound as an FM broadcast; needs a system with classic Bluetooth | Bluetooth |
 | [BEEP REPLY](beep_reply) | answers with a call sign in Morse after receiving a signal | Tools |
 | [DROP FOUR](dropfour) | four in a row, against the radio or a second player | Games |
 | [FLASH MAP](flashmap) | a read-only map of the external flash, with a hex or text dump | Tools |
