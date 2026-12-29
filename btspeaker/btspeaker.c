@@ -452,7 +452,7 @@ static void leave(void)
 		return;
 	out_stop();
 	gMonApp = 0;
-	if (!s_no_bt || s_live) {
+	if (gBtRaw.acl == hook_acl) {        /* ours, also when Bluetooth did not start: nothing may call into a closed app */
 		BT_ClassicLink(0, 0);
 		W = 0;
 		gBtRaw.acl = 0;
