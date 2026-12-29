@@ -52,6 +52,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [WEB DEMO](webdemo) | an example for app writers: an app with a [web page of its own](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/main/docs/WEB-APPS.md) in `web/` | Tools |
 | [YSF](ysf) | **Tested on a real radio (NRFB V0.05).** Yaesu System Fusion calls with voice (DN and VW); receive only; **no voice on the speaker without the wire mod** | Listen |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
+| [2.4G FINDER](finder) | experimental: how strong one 2.4 GHz signal is, to walk toward it (a Wi-Fi router, a wireless camera); receive only, not while a phone is connected | Tools |
 | [2.4G SCOPE](scope24) | experimental: what is on the air from 2400 to 2483 MHz (Wi-Fi, Bluetooth), seen with the radio's own Bluetooth receiver; receive only, not while a phone is connected | Tools |
 | [AUDIO LINK](audiolink) | what the radio hears, to a phone over Bluetooth; press Listen on the Remote tab | Bluetooth |
 | [BT SPEAKER](btspeaker) | the radio as a Bluetooth speaker for a phone or PC, or its sound as an FM broadcast; needs a system with classic Bluetooth | Bluetooth |
