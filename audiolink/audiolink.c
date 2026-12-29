@@ -14,7 +14,7 @@
 #include "a2dp.h"
 #include "sbc.h"
 
-#define APP_VERSION "2.4"
+#define APP_VERSION "2.5"
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "AUDIO_On"
 #define APP_RESIDENT 1                   /* RAM of its own: it stays connected while other apps are open */
@@ -48,7 +48,9 @@ typedef struct {                         /* a sound from the radio, from its int
 } SRing_t;
 #define FM_RATE   37500u                 /* what the FM block delivers: with any other figure here the speaker is starved or flooded */
 #define FM_RING   2048u                  /* 55 ms at 37 500 a second: an app drawing its screen longer than that loses sound */
-#define AUX_RING  512u                   /* the wire and the key beeps */
+#define BEEP_RING 1024u                  /* 43 ms at 24 kHz: a packet of 8 frames takes 23 ms of a source at once */
+#define BEEP_LEAD 620u
+#define WIRE_LEAD 960u                   /* the wire has the FM radio's ring (85 ms of it): one of them runs. 40 ms are kept ready: the main loop is late now and then, and a gap is a pop */
 
 typedef struct {
 	uint16_t rw, rr;
@@ -60,7 +62,7 @@ typedef struct {
 	uint8_t  frames[320];
 	uint8_t  media[340];                 /* a packet with them */
 	SRing_t  wire, fm, beep;             /* the radio's sound: the wire, the FM radio, the key beeps */
-	int16_t  d_wire[AUX_RING], d_fm[FM_RING], d_beep[AUX_RING];
+	int16_t  d_fm[FM_RING], d_beep[BEEP_RING];
 	Dev_t    dev[NDEV];
 	Cfg_t    cfg;
 	Dev_t    cur;                        /* the device in use or being called */
@@ -226,12 +228,12 @@ static void enter(void)
 		return;
 	W = &s_work;
 	memset(W, 0, sizeof *W);
-	W->wire.d = W->d_wire;
-	W->wire.size = AUX_RING;
+	W->wire.d = W->d_fm;
+	W->wire.size = FM_RING;
 	W->fm.d = W->d_fm;
 	W->fm.size = FM_RING;
 	W->beep.d = W->d_beep;
-	W->beep.size = AUX_RING;
+	W->beep.size = BEEP_RING;
 	cfg_load();
 	if (W->cfg.n && (APP_AtBoot(-1) & 2)) {   /* at power-on only: the last one; opening the app connects nothing */
 		Dev_t d;
@@ -398,6 +400,7 @@ static void drain(void)
 
 /* ---- the radio's own sound: the wire (the receiver's audio, if the radio has the wire), the FM radio and the key beeps, mixed */
 static bool s_wire_on, s_mir_on;
+static volatile uint32_t s_fm_ms;        /* when the FM radio was last heard */
 
 static void ring_put(SRing_t *q, int16_t v)
 {
@@ -421,7 +424,9 @@ static void mirror_cb(uint8_t src, const int16_t *x, uint32_t n)
 {
 	if (!W)
 		return;
-	if (src == FMRX_MIRROR_FM) {         /* left, right at 41 667 a second: one channel. In the FM interrupt: kept short */
+	if (src == FMRX_MIRROR_FM && s_wire_on)
+		s_fm_ms = SYSTEM_Ms();           /* the FM RADIO app plays: input_tick gives it the ring */
+	else if (src == FMRX_MIRROR_FM) {    /* left, right at 41 667 a second: one channel. In the FM interrupt: kept short */
 		uint16_t w = W->fm.w;
 		uint32_t room = (uint32_t)FM_RING - (uint16_t)(w - W->fm.r);
 
@@ -430,8 +435,9 @@ static void mirror_cb(uint8_t src, const int16_t *x, uint32_t n)
 		for (uint32_t i = 0; i < n; i++, w++)
 			W->d_fm[w & (FM_RING - 1u)] = x[2u * i];
 		W->fm.w = w;
+		s_fm_ms = SYSTEM_Ms();
 	} else {                             /* a key beep, 48 000 a second */
-		for (uint32_t i = 0; i < n; i++)
+		for (uint32_t i = 0; i < n; i += 2u)   /* every other one is enough for a tone */
 			ring_put(&W->beep, x[i]);
 	}
 }
@@ -443,17 +449,20 @@ static void mirror_cb(uint8_t src, const int16_t *x, uint32_t n)
 
 /* What the receiver hears, by the wire mod or the internal input (RX AUDIO). The internal input uses the DAC, which the key beeps
  * and the FM radio want too, so there it runs only while a station is heard; the wire runs all the time. Not while our FM radio
- * plays, nor while the phone gets the sound: the input is one. */
+ * plays (ours, or the FM RADIO app), nor while the phone gets the sound: the input is one. */
 static void input_tick(void)
 {
-	bool want = s_mir_on && !s_fm && !AUDIO_On() && (!APP_RxInternal() || RADIO_State() == RADIO_RX_OPEN);
+	bool want = s_mir_on && !s_fm && SYSTEM_Ms() - s_fm_ms > 300u && !AUDIO_On() && (!APP_RxInternal() || RADIO_State() == RADIO_RX_OPEN);
 
 	if (want == s_wire_on)
 		return;
-	if (want)
+	if (want) {
+		W->fm.r = W->fm.w;               /* one ring: what the other left is not this one's */
+		W->wire.r = W->wire.w;
 		s_wire_on = APP_RxStart(wire_tap);
-	else {
+	} else {
 		WIRE_Stop();
+		W->wire.r = W->wire.w;
 		s_wire_on = false;
 	}
 }
@@ -523,7 +532,7 @@ static void rs_add(Rs_t *r, SRing_t *q, bool dcoff, unsigned half, int16_t *out)
 
 static void rs_start(uint32_t fs)
 {
-	static const uint32_t SRC[3] = { WIRE_RATE, FM_RATE, 48000u };
+	static const uint32_t SRC[3] = { WIRE_RATE, FM_RATE, 24000u };
 
 	for (unsigned i = 0; i < 3u; i++) {
 		s_rs[i].ph = 0;
@@ -538,13 +547,26 @@ static void rs_start(uint32_t fs)
 	}
 }
 
+static bool s_wire_run, s_beep_run;      /* they have their lead, and are played */
+
+static bool ready(const SRing_t *q, bool run, uint16_t lead)
+{
+	uint16_t have = (uint16_t)(q->w - q->r);
+
+	return have >= lead || (run && have >= 80u);   /* less than a frame takes: it has ended, or the lead is used up */
+}
+
 static void radio_block(int16_t *out)
 {
+	s_wire_run = ready(&W->wire, s_wire_run, WIRE_LEAD);
+	s_beep_run = ready(&W->beep, s_beep_run, BEEP_LEAD);
 	for (unsigned i = 0; i < 128u; i++)
 		out[i] = 0;
 	rs_add(&s_rs[1], &W->fm, true, 1u, out);            /* the FM radio's noise reaches full scale: half of it */
-	rs_add(&s_rs[0], &W->wire, true, 0u, out);
-	rs_add(&s_rs[2], &W->beep, false, 0u, out);
+	if (s_wire_run)
+		rs_add(&s_rs[0], &W->wire, true, 0u, out);
+	if (s_beep_run)
+		rs_add(&s_rs[2], &W->beep, false, 0u, out);
 }
 
 /* ---- the sound: a tone, in real time */
