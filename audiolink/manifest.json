@@ -1,13 +1,23 @@
 {
   "name": "AUDIO LINK",
   "title": "Audio link",
-  "version": "1.1",
+  "version": "2.4",
   "category": "Bluetooth",
-  "description": "Sends what the radio hears to your phone over Bluetooth; press Listen on the Remote page to hear it. Analog sound comes from the receive-audio wire while the main screen has the squelch open. While a digital mode runs (MODULATION), only the decoded voice goes out. MENU turns it on and off. About 4.4 KB/s, phone-call quality. Bluetooth headphones can't play it: the radio only has Bluetooth LE.",
-  "system": "1.0.18",
-  "source": "audiolink.c",
+  "description": "What the radio hears, to your phone (press Listen on the Remote page) or to Bluetooth headphones or a speaker, with or without the wire mod. Pair headphones from the list; it keeps playing while you use the radio. CONNECT ON BOOT connects the last device when the radio is switched on. Headphones need a system built with classic Bluetooth; sending to a phone works without it. Without the wire mod the radio's speaker is quiet while the headphones play a station. Experimental.",
+  "system": "1.0.27",
   "needs": "AUDIO_On",
-  "news": "New: hear the radio on your phone",
-  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)",
-  "picture": "audiolink.png"
+  "news": "A phone can connect again after the app is closed. Bluetooth headphones start only when you pick or look for some. Also pairs with speakers that ask before the link is ready. Hears stations without the wire mod",
+  "picture": "audiolink.png",
+  "sources": [
+    "audiolink.c",
+    "a2dp.c",
+    "sbc.c",
+    "btc.c",
+    "a2dp.h",
+    "sbc.h",
+    "sbc_tables.h",
+    "btc.h",
+    "spp.h"
+  ],
+  "warning": "Experimental. Headphones need a system with classic Bluetooth and are little tested. On systems before 1.0.29 the sound of stations needs the wire mod."
 }

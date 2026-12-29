@@ -1,9 +1,10 @@
 {
+  "warning": "No voice from the speaker without the wire mod: a radio without it shows call details. With Listen on, the voice goes to a phone (not yet tried with a real call).",
   "name": "M17",
   "title": "M17",
-  "version": "1.2",
+  "version": "1.4",
   "category": "Listen",
-  "description": "M17 voice from the receive-audio wire, on the speaker. The open mode made by hams, with its free voice coder at 3200 and 1600 bit/s; shows who calls whom. Encrypted calls stay silent. Receive only. MENU listens, 1 scans the memory channels and stays on a call. Or set MODULATION to M17 and the main screen plays it on its frequency.",
+  "description": "M17 shows the caller and destination and supports Codec 2 at 3200 and 1600 bit/s. Encrypted calls stay silent. MENU listens. Key 1 scans memory channels and stays on a call. Also available under MODULATION. Receive only. Every radio shows the call details. Hearing the voice on the speaker needs the wire mod, a wire soldered inside the radio; the app looks for it when it opens.",
   "sources": [
     "m17.c",
     "dvapp.h",
@@ -18,7 +19,6 @@
     "wirecheck.h"
   ],
   "needs": "SYS_Feature",
-  "news": "The title says NO WIRE? when the radio does not seem to have the receive-audio wire this app needs.",
-  "mod": "a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md)",
+  "news": "Looks for the wire mod when it opens and uses it. Without the mod it now shows call details, with no voice from the speaker.",
   "picture": "m17.png"
 }
