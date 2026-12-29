@@ -11,7 +11,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 details (who, which group) and the speaker stays silent, because the radio's sound output is busy listening. With Listen on
 (the Remote page) the decoded voice goes to the phone; not yet tried with a real call. SSTV pictures, FLEX pages and
 analog sound for Listen work either way. Each app looks for the wire when it opens, says what it found, and uses the wire if it
-is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems before RX AUDIO only support the wire.
+is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems before RX AUDIO only support the wire, except in SSTV.
 
 | App | What | Category |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [RNS TNC](rns_tnc) | **Experimental; TX and cable/BLE links bench-tested; 1200/2200 RX with own 2x-sampling decoder and FX.25.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Digital |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
-| [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; either RX AUDIO input | Digital |
+| [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; **no hardware modification needed** | Digital |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
 | [DECK](deck) | the radio run from a full screen page: frequency, signal graph, tuning, squelch, channels; the page cannot transmit | Tools |
 | [WEB DEMO](webdemo) | an example for app writers: an app with a [web page of its own](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/main/docs/WEB-APPS.md) in `web/` | Tools |
