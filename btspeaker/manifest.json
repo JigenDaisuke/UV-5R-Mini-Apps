@@ -1,9 +1,9 @@
 {
   "name": "BT SPEAKER",
   "title": "Bluetooth speaker",
-  "version": "0.1",
+  "version": "0.2",
   "category": "Bluetooth",
-  "description": "Your phone or PC finds the radio as a Bluetooth speaker and plays through it. MENU sends the sound out as an FM broadcast instead, for a receiver a few meters away. Works with or without the wire mod. Needs a system built with classic Bluetooth; FM also needs FM broadcast transmit switched on in the build. Experimental.",
+  "description": "Your phone or PC finds the radio as a Bluetooth speaker and plays through it. MENU sends the sound out as an FM broadcast instead, for a receiver right beside it: the radio has no antenna for that. Works with or without the wire mod. Needs a system built with classic Bluetooth; FM also needs FM broadcast transmit switched on in the build. Experimental.",
   "system": "1.0.28",
   "needs": "FMRX_Source",
   "news": "New.",

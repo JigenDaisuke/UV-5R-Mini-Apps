@@ -1,5 +1,5 @@
 /* Open-UV5R-Mini: BT SPEAKER. The radio as a Bluetooth speaker: a phone or PC finds it, connects and plays through the radio's own speaker, or
- * out on the FM broadcast band (a system built with ENABLE_APP_FMTX; a few meters, there is no antenna on that pin).
+ * out on the FM broadcast band (a system built with ENABLE_APP_FMTX; a few centimeters, there is no antenna on that pin).
  * The host side is here: btc.c (HCI and pairing), sink.c (SDP, L2CAP, AVDTP), sbcdec.c (the decoder). The packets wait in a ring of about
  * a quarter of a second, so a late one is not heard. The phone's clock and ours differ: the sound is played a little faster or slower to
  * keep that ring half full. */
@@ -14,7 +14,7 @@
 #include "sink.h"
 #include "sbcdec.h"
 
-#define APP_VERSION "0.1"
+#define APP_VERSION "0.2"
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "FMRX_Source"
 #define APP_RESIDENT 1                   /* for the RAM: 12 KB of its own, and the Bluetooth library makes do with fewer buffers */
@@ -76,6 +76,13 @@ static void source(int16_t *o, uint32_t n)
 		b = W->p[(r + 1u) & (PRING - 1u)];
 		a += (b - a) * (int)(s_ph >> 2) / 16384;
 		a = a * vol >> 8;
+		if (s_fm_on) {                   /* louder, the peaks rounded off: a weak station's hiss is lower against it */
+			a *= 2;
+			if (a > 20000)
+				a = 20000 + (a - 20000) / 4;
+			else if (a < -20000)
+				a = -20000 + (a + 20000) / 4;
+		}
 		*o++ = (int16_t)(a > 32767 ? 32767 : a < -32768 ? -32768 : a);
 		s_ph += s_step;
 		s_pr = (uint16_t)(r + (s_ph >> 16));
@@ -408,6 +415,7 @@ static void enter(void)
 		memset(&s_cfg, 0, sizeof s_cfg);
 		s_cfg.vol = 7;
 		s_cfg.f10 = 881;
+		s_cfg.pwr = 2;
 	}
 	s_classic = (BT_Caps() & BT_CAP_CLASSIC) != 0;
 	if (!s_classic)
@@ -483,7 +491,7 @@ static AppsResult_t key(KEY_Code_t k)
 		if (s_fm_on)
 			FMTX_Tune(s_cfg.f10 * 100u);
 	} else if (s_cfg.fm && k == KEY_5) {
-		s_cfg.pwr = (uint8_t)((s_cfg.pwr + 1u) % (FMTX_POWER_MAX + 1u));
+		s_cfg.pwr = s_cfg.pwr > 1u ? 0 : 2;   /* the chip has four steps, but 0 and 1 are the same on the air, and 2 and 3 (measured) */
 		if (s_fm_on)
 			FMTX_SetPower(s_cfg.pwr);
 	} else
@@ -525,8 +533,7 @@ static void draw(void)
 		o = PutInt(o, s_cfg.f10 / 10u);
 		*o++ = '.';
 		o = PutInt(o, s_cfg.f10 % 10u);
-		o = Put(o, "  PWR ");
-		o = PutInt(o, s_cfg.pwr);
+		o = Put(o, s_cfg.pwr > 1u ? "  HIGH" : "  LOW");
 		*o = 0;
 		line(6, b, s_fm_on ? COLOR_WARN : COLOR_TEXT);
 	} else
