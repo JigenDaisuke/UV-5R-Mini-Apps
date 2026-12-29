@@ -1,0 +1,12 @@
+{
+  "name": "CALC RPN",
+  "title": "Calc RPN",
+  "version": "1.1",
+  "author": "@TrimbleSoftware",
+  "category": "Tools",
+  "description": "A scientific calculator in reverse Polish notation with a three level stack. Tap a number key for the digit, hold it for a function: SIN, COS, TAN and their inverses, X^2, square root, 1/X and PI, in degrees or radians. Tap a number key twice quickly for that many fixed decimals; the setting is kept.",
+  "news": "The number of fixed decimals (FIX) is kept when the app closes and the radio is switched off.",
+  "system": "1.0.22",
+  "source": "calcrpn.c",
+  "picture": "calcrpn.png"
+}
