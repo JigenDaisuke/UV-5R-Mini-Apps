@@ -1,0 +1,18 @@
+<header>
+  <p id="state" role="status">Asking the radio</p>
+  <button id="run" type="button" hidden></button>
+</header>
+<div id="tools" hidden>
+  <input id="find" type="search" placeholder="Search" aria-label="Search messages or addresses" autocomplete="off" spellcheck="false">
+  <select id="kind" aria-label="What to show">
+    <option value="">All</option>
+    <option value="0">Text</option>
+    <option value="1">Numbers</option>
+    <option value="2">Tone only</option>
+  </select>
+</div>
+<p id="only" hidden><span></span> <button type="button">Show all</button></p>
+<button id="fresh" type="button" hidden></button>
+<main id="list"></main>
+<p id="none">No messages yet. They appear here as the radio hears them.</p>
+<footer id="foot" hidden><span id="count"></span> <button id="forget" type="button">Delete all</button></footer>

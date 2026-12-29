@@ -3,7 +3,7 @@
   "title": "Pager",
   "version": "1.1",
   "category": "Listen",
-  "description": "Reads pagers on every radio, with or without the wire mod: POCSAG at 512, 1200 and 2400 bits/s and FLEX at 1600, 3200 and 6400 bits/s, all at the same time. Shows the capcode, the function and the text, and keeps the last 16 pages. Key 0 shows the rest of a long one, key 8 changes the sound. Or set MODULATION to POCSAG or FLEX and the main screen says each page. Key 9 reads POCSAG through the radio chip's modem instead. Receive only.",
+  "description": "Reads pagers on every radio, with or without the wire mod: POCSAG at 512, 1200 and 2400 bits/s and FLEX at 1600, 3200 and 6400 bits/s, all at the same time. Shows the capcode, the function and the text, and keeps the last 16 pages. Key 0 shows the rest of a long one, key 8 changes the sound. Or set MODULATION to POCSAG or FLEX and the main screen says each page. Key 9 reads POCSAG through the radio chip's modem instead. With the radio connected, the web page lists every message with its time. Receive only.",
   "sources": [
     "pager-decoder.cpp",
     "pager-decoder.hpp",
@@ -13,5 +13,5 @@
   "needs": "SYS_Feature",
   "system": "1.0.22",
   "warning": "Experimental. On systems before 1.0.29 FLEX needs the wire mod. Check local rules before reading messages intended for others.",
-  "news": "Messages up to 252 characters (key 0 shows the rest), 16 pages instead of 8, and a choice of sounds (key 8). A page you are reading stays on the screen when a new one comes."
+  "news": "A web page that lists the messages with their times, while the radio is connected. Messages up to 252 characters (key 0 shows the rest), 16 pages instead of 8, and a choice of sounds (key 8). A page you are reading stays on the screen when a new one comes."
 }
