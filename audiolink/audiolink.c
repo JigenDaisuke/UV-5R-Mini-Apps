@@ -14,7 +14,7 @@
 #include "a2dp.h"
 #include "sbc.h"
 
-#define APP_VERSION "2.5"
+#define APP_VERSION "2.6"
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "AUDIO_On"
 #define APP_RESIDENT 1                   /* RAM of its own: it stays connected while other apps are open */
@@ -483,9 +483,9 @@ static void radio_src(bool on)
 	}
 }
 
-typedef struct {                         /* one source at the stream's rate: a straight line between two samples, the rest of a DC level taken off */
+typedef struct {                         /* one source at the stream's rate: a curve through four samples (a straight line dulls the FM radio's highs), the rest of a DC level taken off */
 	uint32_t ph, step;                   /* position between a and b (16 bits), and the step an output sample */
-	int32_t  a, b, dc;
+	int32_t  z, a, b, c, dc;             /* the samples: the one before, the two around, the next */
 } Rs_t;
 static Rs_t s_rs[3];
 
@@ -496,9 +496,9 @@ static void rs_add(Rs_t *r, SRing_t *q, bool dcoff, unsigned half, int16_t *out)
 	uint32_t ph = r->ph, step = r->step;
 	uint16_t qr = q->r, qw = q->w, mask = (uint16_t)(q->size - 1u);
 	const int16_t *d = q->d;
-	int32_t va = r->a, vb = r->b, dc = r->dc;
+	int32_t vz = r->z, va = r->a, vb = r->b, vc = r->c, dc = r->dc;
 
-	if (qr == qw && !va && !vb)
+	if (qr == qw && !va && !vb && !vc)
 		return;
 	for (unsigned i = 0; i < 128u; i++) {
 		int32_t v;
@@ -508,7 +508,9 @@ static void rs_add(Rs_t *r, SRing_t *q, bool dcoff, unsigned half, int16_t *out)
 			int32_t x = 0;
 
 			ph -= 65536u;
+			vz = va;
 			va = vb;
+			vb = vc;
 			if (qr != qw) {
 				x = d[qr & mask];
 				qr++;
@@ -518,15 +520,23 @@ static void rs_add(Rs_t *r, SRing_t *q, bool dcoff, unsigned half, int16_t *out)
 					x = x > 32767 ? 32767 : x < -32767 ? -32767 : x;
 				}
 			}
-			vb = x;
+			vc = x;
 		}
-		v = out[i] + ((va + (((vb - va) * (int32_t)(ph >> 2)) >> 14)) >> half);
+		{
+			int32_t t = (int32_t)(ph >> 4);      /* 12 bits */
+			int32_t c3 = (3 * (va - vb) + vc - vz) >> 1, c2 = vz + 2 * vb - ((5 * va + vc) >> 1), c1 = (vb - vz) >> 1;
+
+			v = va + (((((((c3 * t) >> 12) + c2) * t) >> 12) + c1) * t >> 12);
+			v = out[i] + (v >> half);
+		}
 		out[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 	}
 	q->r = qr;
 	r->ph = ph;
+	r->z = vz;
 	r->a = va;
 	r->b = vb;
+	r->c = vc;
 	r->dc = dc;
 }
 
@@ -547,6 +557,8 @@ static void rs_start(uint32_t fs)
 	}
 }
 
+#define WIRE_GAIN 10
+static int32_t s_top;                    /* the receiver's loudest of the last second or two */
 static bool s_wire_run, s_beep_run;      /* they have their lead, and are played */
 
 static bool ready(const SRing_t *q, bool run, uint16_t lead)
@@ -558,13 +570,32 @@ static bool ready(const SRing_t *q, bool run, uint16_t lead)
 
 static void radio_block(int16_t *out)
 {
+	bool was_run = s_wire_run;
+
 	s_wire_run = ready(&W->wire, s_wire_run, WIRE_LEAD);
 	s_beep_run = ready(&W->beep, s_beep_run, BEEP_LEAD);
 	for (unsigned i = 0; i < 128u; i++)
 		out[i] = 0;
 	rs_add(&s_rs[1], &W->fm, true, 1u, out);            /* the FM radio's noise reaches full scale: half of it */
-	if (s_wire_run)
+	if (s_wire_run) {
+		int32_t top = 0, gain;
+
+		if (!was_run) {                  /* a station comes on: its rest level is known from what waits, so it starts without a thump */
+			int32_t sum = 0;
+
+			for (unsigned i = 0; i < 512u; i++)
+				sum += W->d_fm[(W->wire.r + i) & (FM_RING - 1u)];
+			s_rs[0].dc = sum / 2;            /* the mean, 8 bits up */
+		}
 		rs_add(&s_rs[0], &W->wire, true, 0u, out);
+		/* the receiver's sound is some 20 dB under a broadcast station's: raised, less for a loud one, so nothing is clipped */
+		for (unsigned i = 0; i < 128u; i++)
+			top = out[i] > top ? out[i] : -out[i] > top ? -out[i] : top;
+		s_top = top > s_top ? top : s_top - (s_top >> 9);
+		gain = s_top > 2600 ? 26000 * 16 / s_top : WIRE_GAIN * 16;
+		for (unsigned i = 0; i < 128u; i++)
+			out[i] = (int16_t)(out[i] * gain / 16);
+	}
 	if (s_beep_run)
 		rs_add(&s_rs[2], &W->beep, false, 0u, out);
 }
@@ -574,12 +605,15 @@ static uint32_t s_t0, s_sent;            /* when streaming began, and the frames
 static uint32_t s_phase;
 static const uint16_t TUNE[] = { 262, 294, 330, 349, 392, 440, 494, 523, 494, 440, 392, 349, 330, 294 };   /* a C major scale up and down, 300 ms a note */
 static uint8_t  s_freq_seen;
+static bool     s_by_fm;                 /* the FM radio's samples set the pace, not the clock */
+#define LATE_MAX 40u                     /* frames, 116 ms: further behind, the sound goes on from now */
 
 static const int16_t SINE[32] = { 0, 3196, 6270, 9102, 11585, 13623, 15137, 16069, 16384, 16069, 15137, 13623, 11585, 9102, 6270, 3196,
 	0, -3196, -6270, -9102, -11585, -13623, -15137, -16069, -16384, -16069, -15137, -13623, -11585, -9102, -6270, -3196 };
 
 static uint32_t s_calls, s_fail;
-static uint8_t s_pend;                   /* frames encoded and waiting for room in the controller */
+static uint8_t s_have;                   /* frames of the next packet that are encoded */
+static uint8_t s_pend;                   /* a whole packet of them, waiting for room in the controller */
 
 static void stream(void)
 {
@@ -588,7 +622,7 @@ static void stream(void)
 
 	if (!W || !A2DP_CanSend()) {
 		s_freq_seen = 0;
-		s_pend = 0;
+		s_have = s_pend = 0;
 		return;
 	}
 	if (!s_freq_seen) {
@@ -600,42 +634,49 @@ static void stream(void)
 		rs_start(A2DP_Freq() == 3u ? 48000u : 44100u);
 		s_t0 = SYSTEM_Ms();
 		s_sent = 0;
-		s_pend = 0;
+		s_have = s_pend = 0;
 	}
 	s_calls++;
 	each = SBC_FrameSize(&W->enc);
 	fs = A2DP_Freq() == 3u ? 48000u : 44100u;
-	for (unsigned round = 0; round < 32u; round++) {     /* the main loop pass can be slow: send all that is due, as long as the controller takes it */
+	for (unsigned round = 0; round < 80u; round++) {     /* the main loop pass can be slow: send all that is due, as long as the controller takes it */
 		if (!s_pend) {
 			unsigned count;
+			bool by_fm = s_tone == 2u && (s_fm || (!s_wire_on && SYSTEM_Ms() - s_fm_ms < 300u));
 
-			if (s_tone == 2u && s_fm)    /* the FM radio sets the pace: a frame for each frame's worth of its samples, however the clocks differ */
-				due = s_sent + (uint16_t)(W->fm.w - W->fm.r) / ((128u * FM_RATE) / fs + 1u);
+			if (by_fm != s_by_fm) {      /* the clock counts from here again */
+				s_by_fm = by_fm;
+				s_t0 = SYSTEM_Ms();
+				s_sent = 0;
+			}
+			if (by_fm)                   /* the FM radio sets the pace: a frame for each frame's worth of its samples, however the clocks differ */
+				due = s_sent + s_have + (uint16_t)(W->fm.w - W->fm.r) / ((128u * FM_RATE) / fs + 1u);
 			else
 				due = (uint32_t)((uint64_t)(SYSTEM_Ms() - s_t0) * fs / 1000u / 128u);
-			if (due <= s_sent)
+			if (due <= s_sent + s_have)
 				return;
+			if (!by_fm && due - s_sent > LATE_MAX)
+				s_sent = due - LATE_MAX; /* sent late it only keeps the link full, and the speaker drops it */
 			/* 8 frames a packet: the link sends it in pieces of 27 bytes, and at 35 bytes a frame 8 fill 11 pieces exactly.
-			 * Fewer frames a packet left pieces mostly empty, and with the FM radio on the link had no more to give. */
-			if (due - s_sent < 8u)
-				return;
+			 * Fewer frames a packet left pieces mostly empty, and with the FM radio on the link had no more to give. Each frame is
+			 * encoded as soon as its sound is there: waiting for all 8 kept the FM radio's buffer half full, and it ran over. */
 			count = 8u;
 			if (count * (unsigned)each > 300u)
 				count = 300u / (unsigned)each;
-			for (unsigned f = 0; f < count; f++) {
-				if (s_tone == 2u) {          /* the radio's sound */
-					radio_block(W->pcm);
-					SBC_Encode(&W->enc, W->pcm, W->frames + f * each);
-					continue;
-				}
-				uint32_t hz = s_tone == 1u ? TUNE[(((s_sent + f) * 128u) / (fs * 3u / 10u)) % (sizeof TUNE / sizeof TUNE[0])] : s_tone;
+			if (s_tone == 2u)            /* the radio's sound */
+				radio_block(W->pcm);
+			else {
+				uint32_t hz = s_tone == 1u ? TUNE[(((s_sent + s_have) * 128u) / (fs * 3u / 10u)) % (sizeof TUNE / sizeof TUNE[0])] : s_tone;
 
 				for (unsigned i = 0; i < 128; i++) {
 					s_phase += hz * 32u * 65536u / fs;
 					W->pcm[i] = s_tone ? (int16_t)(SINE[(s_phase >> 16) & 31u] / 2) : 0;
 				}
-				SBC_Encode(&W->enc, W->pcm, W->frames + f * each);
 			}
+			SBC_Encode(&W->enc, W->pcm, W->frames + s_have * (unsigned)each);
+			if (++s_have < count)
+				continue;
+			s_have = 0;
 			s_pend = (uint8_t)count;
 		}
 		if (A2DP_Send(W->frames, s_pend, (uint16_t)each) != 0) {

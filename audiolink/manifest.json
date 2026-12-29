@@ -1,12 +1,12 @@
 {
   "name": "AUDIO LINK",
   "title": "Audio link",
-  "version": "2.5",
+  "version": "2.6",
   "category": "Bluetooth",
   "description": "What the radio hears, to your phone (press Listen on the Remote page) or to Bluetooth headphones or a speaker, with or without the wire mod. Pair headphones from the list; it keeps playing while you use the radio. CONNECT ON BOOT connects the last device when the radio is switched on. Headphones need a system built with classic Bluetooth; sending to a phone works without it. Without the wire mod the radio's speaker is quiet while the headphones play a station. Experimental.",
   "system": "1.0.27",
   "needs": "AUDIO_On",
-  "news": "Stations no longer pop on Bluetooth headphones and speakers: the app dropped a piece of every packet. BITRATE 118 KBPS makes the FM radio steadier",
+  "news": "Bluetooth speakers: the sound catches up after a hiccup, the FM RADIO app no longer loses sound, and channels are louder. Needs the newest firmware. Best at BITRATE 96 KBPS",
   "picture": "audiolink.png",
   "sources": [
     "audiolink.c",
