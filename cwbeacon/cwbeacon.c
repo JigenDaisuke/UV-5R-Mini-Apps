@@ -6,12 +6,19 @@
  * Keyed in the app's tick (not blocking): the transmitter stays on for the whole message and the BK4819's tone
  * generator (RADIO_TxTone code 17, 1000 Hz, mic out, heard locally) is switched on and off for the elements. Every
  * transmit check applies (TX LOCK, busy and battery locks are the main screen's, so only RADIO_StartTx's here), and
- * the time-out timer still ends a long one. The text is kept in RAM only (lost at power-off).
+ * the time-out timer still ends a long one. The text, the speed and the interval are kept (app/appdata.h), REPEAT is not:
+ * the radio must not start sending by itself.
  *
  * Keys: MENU edit the text (keypad letters, F numbers), 1 send now, 2 repeat on/off, * / # repeat interval 1-30 min,
  * UP / DOWN speed 5-30 words a minute, EXIT stops and goes back. */
 #include "app/userapp.h"
+#include "app/appdata.h"
+#include "module/feature.h"
 #include "radio/morse.h"
+
+#define APP_VERSION "1.4"
+#define APP_SYSTEM  "1.0.22"
+#define APP_NEEDS   "SYS_Feature"
 
 #define TEXT_MAX 20
 
@@ -26,6 +33,28 @@ static struct {
 	uint32_t     next_ms;                 /* repeat: when the next one starts (gAppsUptimeMs) */
 	const char  *why;                     /* the last refusal */
 } C __attribute__((section(".ram2.cwbeacon")));
+
+#define KEEP_KEY 0x31425743u              /* "CWB1" */
+typedef struct { char text[TEXT_MAX + 1]; uint8_t wpm, every_min; } Keep_t;
+static Keep_t s_kept;                    /* as saved */
+static const StorageFeature_t *s_store;
+
+static void keep(void)                   /* a save within 5 s of the last is refused: tried again from the tick */
+{
+	Keep_t k;
+	const uint8_t *a = (const uint8_t *)&k, *b = (const uint8_t *)&s_kept;
+	unsigned n = 0;
+
+	memset(&k, 0, sizeof k);
+	for (int i = 0; i < TEXT_MAX && C.text[i]; i++)
+		k.text[i] = C.text[i];
+	k.wpm = C.wpm;
+	k.every_min = C.every_min;
+	while (n < sizeof k && a[n] == b[n])
+		n++;
+	if (s_store && n < sizeof k && s_store->save(KEEP_KEY, &k, sizeof k) == sizeof k)
+		s_kept = k;
+}
 
 static char *put(char *o, const char *s) { while (*s) *o++ = *s++; *o = 0; return o; }
 
@@ -121,8 +150,17 @@ static void enter(void)
 		C.every_min = 10;
 		C.inited = true;
 	}
+	s_store = (const StorageFeature_t *)SYS_Feature(SYS_FEATURE_STORE, 1);
+	memset(&s_kept, 0, sizeof s_kept);
+	if (s_store && s_store->load(KEEP_KEY, &s_kept, sizeof s_kept) == sizeof s_kept && !s_kept.text[TEXT_MAX]) {
+		put(C.text, s_kept.text);
+		C.wpm = s_kept.wpm;
+		C.every_min = s_kept.every_min;
+	}
 	if (C.wpm < 5 || C.wpm > 30)
 		C.wpm = 15;
+	if (C.every_min < 1 || C.every_min > 30)
+		C.every_min = 10;
 	C.typing = C.sending = C.repeat = false;
 	C.why = 0;
 	show();
@@ -133,6 +171,7 @@ static void leave(void)
 {
 	stop();
 	C.repeat = false;
+	keep();
 }
 
 static AppsResult_t key(KEY_Code_t k)
@@ -188,6 +227,8 @@ static AppsResult_t tick(bool full)
 	}
 	if (was != C.sending || (ms = (uint16_t)(ms + APP_TICK_MS)) >= 1000u || full) {
 		ms = 0;
+		if (!C.sending)
+			keep();
 		show();
 		UI_InfoDraw(&C.p, full || was != C.sending);
 	}

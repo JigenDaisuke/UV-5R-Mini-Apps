@@ -21,8 +21,8 @@
 #include <stdbool.h>
 
 #define PAGER_RING  2048u
-#define PAGER_TEXT  85                       // four rows of the screen, and the 0
-#define PAGER_KEEP  8
+#define PAGER_TEXT  253                      // three times four rows of the screen, and the 0
+#define PAGER_KEEP  16
 
 #define PAGER_POCSAG 0
 #define PAGER_FLEX   1
@@ -796,7 +796,7 @@ struct Pager {
 
 	void poc_end(PagerPocsag &r)
 	{
-		char a[PAGER_TEXT], n[PAGER_TEXT];
+		char t[PAGER_TEXT];
 		static const uint16_t RATE[3] = { 512, 1200, 2400 };
 		unsigned len;
 
@@ -810,12 +810,12 @@ struct Pager {
 			add_page(r.cap, PAGER_POCSAG, PAGER_TONE, RATE[r.rate], r.func, "");
 			return;
 		}
-		pager_alpha(r.bits, len, a, sizeof a);
-		pager_numeric(r.bits, len, n, sizeof n);
-		if (r.func == 0u && !pager_looks_alpha(a))  // 0 is figures, but some senders put letters there
-			add_page(r.cap, PAGER_POCSAG, PAGER_NUM, RATE[r.rate], r.func, n);
-		else
-			add_page(r.cap, PAGER_POCSAG, PAGER_ALPHA, RATE[r.rate], r.func, a);
+		pager_alpha(r.bits, len, t, sizeof t);
+		if (r.func == 0u && !pager_looks_alpha(t)) {   // 0 is figures, but some senders put letters there
+			pager_numeric(r.bits, len, t, sizeof t);
+			add_page(r.cap, PAGER_POCSAG, PAGER_NUM, RATE[r.rate], r.func, t);
+		} else
+			add_page(r.cap, PAGER_POCSAG, PAGER_ALPHA, RATE[r.rate], r.func, t);
 	}
 
 	// ---- FLEX ----

@@ -7,6 +7,9 @@
  * Keys: = the monitor (the squelch open while it is down); UP/DOWN the next channel (a frequency step in VFO mode); three digits a channel number (in VFO mode a frequency: MHz, * for the point, MENU or a pause sets it); V/M channel or VFO
  * mode; MENU the app's own short menu; EXIT drops typed digits, else leaves (as the home screen it stays).
  *
+ * Last in the list to choose from: V/M KEY OFF, ONE LETTER SIZE (every name in the same size, a long one on two lines) and FREQ AND
+ * SIGNAL (the frequency and a bar of the level under the channel).
+ *
  * The menu lists what its owner chose: settings, SCAN, LOCK KEYS and APPS (the radio's APPS list). V/M in it opens the list to choose from. It has
  * no way to the radio's own menu except the APPS row: the home screen keeps a lent radio to what is listed. That guards
  * against accidents only, as EXIT held at power-on starts the normal screen. The keys are locked with the radio's own lock (* held). */
@@ -23,6 +26,7 @@
 #include "ui/screen_main.h"
 
 #define APP_HOME 1
+#define APP_VERSION "1.1"
 
 /* The colors are the theme's (the THEME app): read each time it draws, so a change shows at the next redraw. The
  * defaults stand for an older system. */
@@ -45,7 +49,8 @@ static uint16_t th(unsigned role) { return s_theme ? s_theme->get(role) : s_defa
 
 #define CHAR_W 6                         /* a letter of UI_PrintString at size 1 */
 
-static char     s_big[14], s_small[14];
+static char     s_big[14], s_small[22];
+static int      s_bar = -1;              /* the level's bar as drawn, 0 to 124; -1: not there */
 static int      s_typed, s_typed_n, s_state = -1;
 static char     s_fe[8];                 /* VFO mode: digits typed, the MHz then the decimals (10 Hz) */
 static uint8_t  s_fe_n, s_fe_dot;        /* how many; how many are the MHz (0: three) */
@@ -71,7 +76,7 @@ static unsigned len(const char *s)
 
 /* Each line has a slot that remembers where it was drawn, so that a new text goes over the old one and clears only
  * what the old one covered beyond it: the screen does not go blank in between. */
-enum { SLOT_NAME, SLOT_SMALL, SLOT_STATE, SLOT_HINT, SLOTS };
+enum { SLOT_NAME, SLOT_NAME2, SLOT_SMALL, SLOT_STATE, SLOT_HINT, SLOTS };
 typedef struct { int x, y, w, h; } Spot_t;
 static Spot_t s_old[SLOTS];
 
@@ -80,6 +85,7 @@ static void wipe(void)
 	ST7735S_FillRect(0, 0, 128, 128, COLOR_BG);
 	for (int i = 0; i < SLOTS; i++)
 		s_old[i].w = 0;
+	s_bar = -1;
 }
 
 /* centered, as large as the width lets it be; no text clears the slot */
@@ -113,7 +119,8 @@ static void line(const char *t, int y, int most, uint16_t color, int slot)
 }
 
 /* ---- the menu's rows: a setting's id, or one of these */
-enum { ROW_SCAN = 250, ROW_LOCK = 251, ROW_APPS = 252 };
+enum { ROW_SCAN = 250, ROW_LOCK = 251, ROW_APPS = 252,
+	OPT_NO_VM = 253, OPT_ONE_SIZE = 254, OPT_DETAILS = 255 };     /* last in the list to choose from: how the screen itself is, not rows of the menu */
 #define ROWS_MAX 24u
 #define SHOWN    7                       /* rows on the screen */
 enum { AT_HOME, AT_MENU, AT_PICK };
@@ -121,10 +128,15 @@ enum { AT_HOME, AT_MENU, AT_PICK };
 static const MenuFeature_t    *s_menu;       /* 0: an older system, MENU leaves the app */
 static const StorageFeature_t *s_store;
 static uint8_t s_rows[ROWS_MAX], s_n;        /* the chosen ones */
+static uint8_t s_ids[ROW_SCAN];              /* the settings with choices or steps, in the menu's order: read once, a pass over the menu takes a while */
+static int     s_ids_n;
+static uint8_t s_opt;                        /* the OPT_ ones that are on: bit 0 the first */
+static bool opt(int code) { return s_opt >> (code - OPT_NO_VM) & 1u; }
 static int     s_at, s_sel, s_edit, s_scanning, s_dirty;
 
 static int chosen(int code);
 static int offer(int k);
+static void read_menu(void);
 
 static bool same(const char *a, const char *b)
 {
@@ -138,60 +150,85 @@ static bool same(const char *a, const char *b)
 static void defaults(void)
 {
 	static const char *const WANT[] = { "VOLUME", "SQUELCH", "RX TONE", "TX TONE", "TX POWER", "AUTO LOCK" };
+	uint8_t at[sizeof WANT / sizeof WANT[0]] = { 255, 255, 255, 255, 255, 255 };
 	SetRow_t r;
 
 	s_n = 0;
-	for (unsigned w = 0; w < sizeof WANT / sizeof WANT[0] && s_menu; w++)
-		for (int k = 0, id; (id = offer(k)) >= 0 && id < ROW_SCAN; k++)
-			if (s_menu->get(id, &r) && same(r.name, WANT[w]) && chosen(id) < 0)
-				s_rows[s_n++] = (uint8_t)id;
+	for (int k = 0; k < s_ids_n; k++) {      /* one pass, each to its place: 255 is one that is not there */
+		if (!s_menu->get(s_ids[k], &r))
+			continue;
+		for (unsigned w = 0; w < sizeof WANT / sizeof WANT[0]; w++)
+			if (at[w] == 255u && same(r.name, WANT[w]))
+				at[w] = s_ids[k];
+	}
+	for (unsigned w = 0; w < sizeof WANT / sizeof WANT[0]; w++)
+		if (at[w] != 255u)
+			s_rows[s_n++] = at[w];
 	s_rows[s_n++] = ROW_SCAN;
 	s_rows[s_n++] = ROW_LOCK;
 	s_rows[s_n++] = ROW_APPS;
 }
 
 #define KEY_ROWS 0x534D5048u             /* "SMPH": the record of the chosen rows */
+#define KEY_OPT  0x32504D53u             /* "SMP2": with the options after them */
 
 static void load(void)
 {
-	uint8_t b[ROWS_MAX + 1u];
+	uint8_t b[ROWS_MAX + 2u];
 
-	if (s_store && s_store->load(KEY_ROWS, b, sizeof b) == sizeof b && b[0] <= ROWS_MAX) {
+	s_opt = 0;
+	b[ROWS_MAX + 1u] = 0;
+	if (s_store && (s_store->load(KEY_OPT, b, sizeof b) == sizeof b || s_store->load(KEY_ROWS, b, ROWS_MAX + 1u) == ROWS_MAX + 1u)
+	    && b[0] <= ROWS_MAX) {
+		s_opt = b[ROWS_MAX + 1u] & 7u;
 		s_n = 0;
 		for (unsigned i = 0; i < b[0]; i++)
 			s_rows[s_n++] = b[1u + i];
-	} else
+	} else {
+		read_menu();
 		defaults();
+	}
 }
 
 /* at most one save in 5 s: tried again from the tick until it is taken */
 static void save(void)
 {
-	uint8_t b[ROWS_MAX + 1u] = { s_n };
+	uint8_t b[ROWS_MAX + 2u] = { s_n };
 
 	for (unsigned i = 0; i < s_n; i++)
 		b[1u + i] = s_rows[i];
-	s_dirty = s_store && s_store->save(KEY_ROWS, b, sizeof b) != sizeof b;
+	b[ROWS_MAX + 1u] = s_opt;
+	s_dirty = s_store && s_store->save(KEY_OPT, b, sizeof b) != sizeof b;
 }
 
 static int chosen(int code)
 {
+	if (code >= OPT_NO_VM)
+		return opt(code) ? 0 : -1;
 	for (int i = 0; i < s_n; i++)
 		if (s_rows[i] == code)
 			return i;
 	return -1;
 }
 
-/* the k-th of all there is to choose from: the settings with choices or steps, then the two actions; -1 past it */
-static int offer(int k)
+static void read_menu(void)
 {
 	SetRow_t r;
 
-	for (int sec = 0; sec < s_menu->sections(); sec++)
+	s_ids_n = 0;
+	for (int sec = 0; s_menu && sec < s_menu->sections(); sec++)
 		for (int i = 0, id; (id = s_menu->row(sec, i)) >= 0; i++)
-			if (id < ROW_SCAN && s_menu->get(id, &r) && (r.kind == SETK_LIST || r.kind == SETK_STEP) && !k--)
-				return id;
-	return k <= ROW_APPS - ROW_SCAN ? ROW_SCAN + k : -1;
+			if (id < ROW_SCAN && s_ids_n < ROW_SCAN && s_menu->get(id, &r) && (r.kind == SETK_LIST || r.kind == SETK_STEP))
+				s_ids[s_ids_n++] = (uint8_t)id;
+}
+
+/* the k-th of all there is to choose from: the settings with choices or steps, then the three actions and the options; -1 past it */
+static int offer(int k)
+{
+	if (k < s_ids_n)
+		return s_ids[k];
+	k -= s_ids_n;
+	return k <= OPT_DETAILS - ROW_SCAN ? ROW_SCAN + k : -1;
 }
 
 static int count(void)
@@ -205,7 +242,7 @@ static int count(void)
 	return n;
 }
 
-static const char *const ROW_NAMES[] = { "SCAN", "LOCK KEYS", "APPS" };
+static const char *const ROW_NAMES[] = { "SCAN", "LOCK KEYS", "APPS", "V/M KEY OFF", "ONE LETTER SIZE", "FREQ AND SIGNAL" };
 
 static void draw_menu(void)
 {
@@ -217,7 +254,7 @@ static void draw_menu(void)
 	for (int i = 0; i < SHOWN && top + i < n; i++) {
 		int at = top + i, code = s_at == AT_PICK ? offer(at) : s_rows[at], y = 18 + i * 15;
 		SetRow_t r;
-		const char *name = code >= ROW_SCAN && code <= ROW_APPS ? ROW_NAMES[code - ROW_SCAN] : "?";
+		const char *name = code >= ROW_SCAN && code <= OPT_DETAILS ? ROW_NAMES[code - ROW_SCAN] : "?";
 		const char *value = "";
 		uint16_t c = at == s_sel ? COLOR_ACCENT : COLOR_TEXT;
 
@@ -280,10 +317,12 @@ static AppsResult_t menu_key(KEY_Code_t k)
 	else if (dir && n)
 		s_sel = (s_sel - dir + n) % n;           /* UP is the row above */
 	else if (k == KEY_VM && s_at == AT_MENU)
-		s_at = AT_PICK, s_sel = 0, s_edit = 0;
+		read_menu(), s_at = AT_PICK, s_sel = 0, s_edit = 0;
 	else if (k == KEY_ACT_MENU && s_at == AT_PICK) {
 		int code = offer(s_sel), i = chosen(code);
-		if (i >= 0) {
+		if (code >= OPT_NO_VM)
+			s_opt ^= (uint8_t)(1u << (code - OPT_NO_VM));
+		else if (i >= 0) {
 			for (; i + 1 < s_n; i++)
 				s_rows[i] = s_rows[i + 1];
 			s_n--;
@@ -349,7 +388,7 @@ static void ch_text(char *t, char sep, unsigned v, unsigned n)
 /* what to show now; true: it changed */
 static bool look(void)
 {
-	char big[14] = "", small[14] = "";
+	char big[14] = "", small[22] = "";
 	int ch = APP_Channel();
 	bool changed = false;
 
@@ -368,6 +407,15 @@ static bool look(void)
 	} else {
 		UI_FormatFreq(big, gVfo.freq);
 		copy(small, "VFO", sizeof small);
+	}
+	if (opt(OPT_DETAILS) && ch >= 0) {   /* the channel's number and its frequency */
+		char *o = small;
+
+		while (*o)
+			o++;
+		if (o != small)
+			*o++ = ' ';
+		UI_FormatFreq(o, gVfo.freq);
 	}
 	if (s_fe_n) {                        /* the frequency being typed */
 		unsigned mhz = s_fe_dot ? s_fe_dot : 3u, e = s_fe_n > mhz + 3u ? s_fe_n : mhz + 3u, o = 0;
@@ -391,8 +439,39 @@ static bool look(void)
 
 static void draw_name(void)
 {
-	line(s_big, 42, 4, COLOR_TEXT, SLOT_NAME);
+	if (opt(OPT_ONE_SIZE)) {             /* two lines of ten letters at size 2, broken at a space if there is one */
+		unsigned n = len(s_big), at = n;
+		char a[14];
+
+		if (n > 10u) {
+			for (at = 10; at && s_big[at] != ' '; at--)
+				;
+			if (!at || n - at - 1u > 10u)
+				at = 10;
+		}
+		copy(a, s_big, at + 1u);
+		line(a, n > 10u ? 38 : 48, 2, COLOR_TEXT, SLOT_NAME);
+		line(s_big[at] == ' ' ? s_big + at + 1 : s_big + at, 58, 2, COLOR_TEXT, SLOT_NAME2);
+	} else
+		line(s_big, 42, 4, COLOR_TEXT, SLOT_NAME);
 	line(s_small, 84, 1, COLOR_DIM, SLOT_SMALL);
+}
+
+/* FREQ AND SIGNAL: the level under the channel, -130 to -40 dBm */
+static void draw_bar(void)
+{
+	int v = ((int)RADIO_Rssi() / 2 - 30) * 124 / 90;
+
+	if (!opt(OPT_DETAILS))
+		return;
+	v = v < 0 ? 0 : v > 124 ? 124 : v;
+	if (v == s_bar)
+		return;
+	s_bar = v;
+	if (v)
+		ST7735S_FillRect(2, 96, (uint8_t)v, 5, s_state == 1 ? COLOR_RX : COLOR_DIM);
+	if (v < 124)
+		ST7735S_FillRect((uint8_t)(2 + v), 96, (uint8_t)(124 - v), 5, th(THEME_FAINT));
 }
 
 static void draw_state(void)
@@ -469,6 +548,8 @@ static AppsResult_t key(KEY_Code_t k)
 			return APPS_EXIT;
 		fe_clear();
 	} else if (k == KEY_VM) {
+		if (opt(OPT_NO_VM))
+			return APPS_STAY;
 		fe_clear();
 		APP_SetChannelMode(!APP_ChannelMode());
 	} else if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
@@ -516,10 +597,13 @@ static AppsResult_t tick(bool full)
 		s_draw = false;
 		if (look() || full)
 			draw_name();
+		if (state != 2)
+			draw_bar();
 	}
 	if (state != s_state) {
 		s_state = state;
 		draw_state();
+		s_bar = -1;                              /* its color */
 	}
 	return APPS_STAY;
 }

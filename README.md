@@ -21,7 +21,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [BITCHAT](bitchat) | the [Bitchat](https://github.com/permissionlesstech/bitchat) mesh over Bluetooth: public and private chats | Bluetooth |
 | [BREAKOUT](breakout) | a game | Games |
 | [CALC](calc) | a calculator | Tools |
-| [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes | Digital |
+| [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes; keeps your text | Digital |
 | [D-STAR](dstar) | **Tested on a real radio (NRFB V0.05).** D-STAR calls with voice, names and messages; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [DMR](dmr) | **Tested on real radios (NRF and NRFB V0.05); weak calls can be hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [DODGE](dodge) | a game | Games |
@@ -39,7 +39,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [NIGHT VISION](nightvision) | black background and crisp green text, with 100% active and 15% standby screen backlight; not optical night vision | Tools |
 | [NZ RPTRS](nzrptrs) | New Zealand repeaters, Auckland first: UP/DOWN step through them, each step tunes live with shift and tone | Tools |
 | [OK FREQS](okfreq) | Czech frequencies: calling, OK0 repeaters with shift and tone, shared channels, PMR446, air | Tools |
-| [PAGER](pager-decoder) | **Experimental.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 at the same time, no wire needed. As modes too | Listen |
+| [PAGER](pager-decoder) | **Experimental.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 at the same time, no wire needed. As modes too. Its [web page](pager-decoder/web) lists the messages with their times | Listen |
 | [REFLEX](reflex) | how fast are you | Games |
 | [RAILROAD](railroad) | the analog railroad channels of the AAR (US and Canada), scanned with the radio's squelch; receive only | Listen |
 | [RNS TNC](rns_tnc) | **Experimental; TX and cable/BLE links bench-tested; 1200/2200 RX with own 2x-sampling decoder and FX.25.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Digital |

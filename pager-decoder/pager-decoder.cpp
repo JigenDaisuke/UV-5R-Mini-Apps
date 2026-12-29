@@ -6,11 +6,13 @@
 // time: the chip waits for the preamble and hands over the bits after it. Key 9 picks the modem by hand.
 //
 // On the radio:  MENU listens on the side's frequency (again: stops)     UP / DOWN tune (stopped: pages)
-//                1 both, 2 POCSAG only, 3 FLEX only                     4 / 6 older, newer page
-//                9 receive audio or the chip modem; 7 the modem's rate: 512, 1200, 2400, all in turn, kept    # clears the pages
+//                1 both, 2 POCSAG only, 3 FLEX only                     4 / 6 older, newer page, 0 the rest of a long one
+//                9 receive audio or the chip modem; 7 the modem's rate: 512, 1200, 2400, all in turn, kept    # clears the pages    8 the sound of a new page, kept
 //                EXIT stops, or leaves
 // Or set MODULATION to POCSAG or FLEX and the main screen reads the pages on its frequency, saying each one in a line at the
 // bottom (APP_ModeSay), as other radios show who talks.
+// Its web page (web/, docs/WEB-APPS.md of the firmware) lists the pages with the browser's time. It asks with "w GEN N": what came after page N
+// of the list GEN, a number that changes when the list is cleared. "l" listens on the side's frequency, "x" stops.
 // From the PC (radiomon `!app ...`), to try the chip's set-up on a signal:  f F  listen on F (10 Hz units)   x  stop   s  the counts
 //   m 0/1  receive audio / the chip modem   r 0..3  the rate   v 0..7  REG_58's gain and bits 6-7   k 0/1  the receive filters off / on   o N  N x 10 Hz beside the frequency   d  the bytes as they come
 #include "app/userapp.h"
@@ -25,7 +27,7 @@ extern "C" {                                             // the chip's header ha
 #include "wirecheck.h"
 #include "pager-decoder.hpp"
 
-#define APP_VERSION "1.0"
+#define APP_VERSION "1.1"
 #define APP_MODES "POCSAG,FLEX"                          // MODULATION offers both (system 1.0.16): gAppModeIdx says which
 #define APP_NEEDS "SYS_Feature"                          // 1.0.22
 
@@ -44,7 +46,14 @@ static Pager   *s_pager;
 static bool     s_on, s_run, s_vmode, s_wire, s_chip, s_no_path, s_modem;   // s_modem: the chip's modem picked by hand
 static uint32_t s_freq, s_next, s_seen, s_vm_ms, s_regs_ms, s_last_ms;
 static uint8_t  s_mode;                                  // 0 both, 1 POCSAG, 2 FLEX
-static uint8_t  s_row, s_sel;
+static uint8_t  s_row, s_sel, s_part;                   // s_part: which four rows of a long page
+// the sound of a new page: Hz, ms
+static const struct { const char *name; uint16_t hz, ms; } TONES[] = { { "SHORT", 1500, 30 }, { "LOW", 700, 80 }, { "HIGH", 2400, 80 }, { "LONG", 1500, 400 }, { "OFF", 0, 0 } };
+#define TONE_N 5u
+static uint8_t  s_tone;
+static uint32_t s_gen;                                   // which list of pages this is, for the web page: 1 to 999999999
+static uint32_t s_tone_ms;                               // its name is shown until then
+#define ROWS4 84u                                        // letters on four rows
 static uint16_t s_keep2b, s_keep43, s_keep47, s_keep48;
 
 // The chip's FSK modem. What matters (SP9TKN's UV-K5 firmware, whose author receives POCSAG with this chip; 0.5 and before did it
@@ -76,7 +85,7 @@ static uint32_t ms(void)                                 // the app's clock stan
 	return total;
 }
 
-// ---- the rate, kept ----
+// ---- the rate and the sound, kept: a byte, the sound from bit 2 on (0 in what 1.0 saved) ----
 #define KEEP_KEY 0x31524750u                             // "PGR1"
 static const StorageFeature_t *store(void) { return (const StorageFeature_t *)SYS_Feature(SYS_FEATURE_STORE, 1); }
 
@@ -103,7 +112,7 @@ static uint8_t kept_find(void)
 			uint32_t r = at + (n - k) * 4096u;
 			EXTFLASH_Read(r, (uint8_t *)d, 20);
 			EXTFLASH_Read(r + 20u, &b, 1);
-			if (d[0] == 0x31414441u && d[2] == KEEP_KEY && (d[4] & 0xFFFFu) == 1u && b <= CHIP_ALL && (v == 0xFF || (int32_t)(d[1] - seq) > 0))
+			if (d[0] == 0x31414441u && d[2] == KEEP_KEY && (d[4] & 0xFFFFu) == 1u && b < TONE_N * 4u && (v == 0xFF || (int32_t)(d[1] - seq) > 0))
 				v = b, seq = d[1];
 		}
 		break;
@@ -118,16 +127,20 @@ static void kept_load(void)
 
 	if (!(st && st->load(KEEP_KEY, &v, 1) == 1u) && gAppMode)
 		v = kept_find();
-	if (v <= CHIP_ALL)
-		s_chip_rate = s_rate_kept = v;
+	if (v < TONE_N * 4u) {
+		s_chip_rate = v & 3u;
+		s_tone = v >> 2;
+		s_rate_kept = v;
+	}
 }
 
 static void kept_save(void)
 {
 	const StorageFeature_t *st = store();
+	uint8_t v = (uint8_t)(s_chip_rate | s_tone << 2);
 
-	if (st && s_chip_rate != s_rate_kept && st->save(KEEP_KEY, &s_chip_rate, 1) == 1u)
-		s_rate_kept = s_chip_rate;
+	if (st && v != s_rate_kept && st->save(KEEP_KEY, &v, 1) == 1u)
+		s_rate_kept = v;
 }
 
 // ---- the receiver, held by the app ----
@@ -355,6 +368,8 @@ static void age(void)                                    // the chip's modem mak
 }
 
 // ---- listening ----
+static void new_list(void) { s_gen = (s_gen * 31u + SYSTEM_Raw()) % 999999999u + 1u; }
+
 static void stop(void)
 {
 	if (!s_run)
@@ -389,6 +404,7 @@ static void start(uint32_t f)
 	if (!s_pager)
 		return;
 	s_pager->init();
+	new_list();
 	s_wire = audio_start();
 	listen(f);
 	if (s_mode == 2u && !s_wire) {                       // FLEX needs audio
@@ -590,7 +606,7 @@ static void draw_row(void)
 		break;
 	case 3: case 4: case 5: case 6:
 		if (pg) {
-			unsigned at = (unsigned)(s_row - 3u) * 21u, i = 0;
+			unsigned at = s_part * ROWS4 + (unsigned)(s_row - 3u) * 21u, i = 0;
 			for (unsigned n = 0; pg->text[n] && i < 21u; n++)
 				if (n >= at)
 					b[i++] = pg->text[n];
@@ -600,12 +616,17 @@ static void draw_row(void)
 		break;
 	case 7:
 		if (pg) {
-			char *o = PutInt(Put(b, "PAGE "), s_sel + 1);
+			unsigned parts = (pg->len + ROWS4 - 1u) / ROWS4;
+			char *o = PutInt(parts > 1u ? b : Put(b, "PAGE "), s_sel + 1);
 			o = PutInt(Put(o, " OF "), (int)np);
 			if (age_s < 3600u) {
-				o = Put(o, "  ");
+				o = Put(o, " ");
 				o = PutInt(o, (int)age_s);
-				Put(o, "S");
+				o = Put(o, "S");
+			}
+			if (parts > 1u) {                             // key 0 shows the next part
+				o = PutInt(Put(o, " 0:"), s_part + 1);
+				PutInt(Put(o, "/"), (int)parts);
 			}
 			color = COLOR_DIM;
 		}
@@ -625,6 +646,11 @@ static void draw_row(void)
 		break;
 	}
 	default:
+		if (s_tone_ms && (int32_t)(s_tone_ms - ms()) > 0) {
+			Put(Put(b, "8 SOUND: "), TONES[s_tone].name);
+			color = COLOR_INFO;
+			break;
+		}
 		Put(b, s_run ? "MENU STOP  # CLEAR" : "MENU RX  UP DN TUNE");
 		color = COLOR_DIM;
 		break;
@@ -653,10 +679,16 @@ static AppsResult_t tick(bool full)
 		}
 		if (s_pager->seq != s_seen) {
 			const PagerPage *pg = &s_pager->page[0];
+			if (s_sel || s_part) {                        // reading: the page on the screen stays there
+				uint32_t at = s_sel + (s_pager->seq - s_seen);
+				if (at >= PAGER_KEEP)
+					at = s_part = 0;
+				s_sel = (uint8_t)at;
+			}
 			s_seen = s_pager->seq;
-			s_sel = 0;
-			if (want(pg->proto))
-				RADIO_Beep(1500, 30);
+			MON_Event("msg", "new");
+			if (want(pg->proto) && TONES[s_tone].hz)
+				RADIO_Beep(TONES[s_tone].hz, TONES[s_tone].ms);
 		}
 	}
 	if (s_row >= 10u) {
@@ -671,6 +703,8 @@ static AppsResult_t tick(bool full)
 
 static AppsResult_t key(KEY_Code_t k)
 {
+	uint8_t was = s_sel;
+
 	if (k != KEY_ACT_EXIT)
 		wc_look(!s_on && !s_modem && !APP_RxInternal());
 	if (k == KEY_ACT_EXIT) {
@@ -734,12 +768,73 @@ static AppsResult_t key(KEY_Code_t k)
 	} else if (k == KEY_HASH) {
 		if (s_pager) {
 			s_pager->clear();
+			new_list();
 			s_seen = 0;
-			s_sel = 0;
+			s_sel = s_part = 0;
 		}
+	} else if (k == KEY_0) {
+		if (s_pager && s_sel < s_pager->pages())
+			s_part = (s_part + 1u) * ROWS4 < s_pager->page[s_sel].len ? (uint8_t)(s_part + 1u) : 0;
+	} else if (k == KEY_8) {
+		s_tone = (uint8_t)((s_tone + 1u) % TONE_N);
+		s_tone_ms = ms() + 2000u;
+		if (TONES[s_tone].hz)
+			RADIO_Beep(TONES[s_tone].hz, TONES[s_tone].ms);
 	}
+	if (s_sel != was || k == KEY_ACT_MENU)
+		s_part = 0;
 	s_row = 0;
 	return APPS_STAY;
+}
+
+static uint32_t number(const char **s)
+{
+	uint32_t v = 0;
+
+	while (**s == ' ')
+		(*s)++;
+	for (; **s >= '0' && **s <= '9'; (*s)++)
+		v = v * 10u + (uint32_t)(**s - '0');
+	return v;
+}
+
+// @w GEN COUNT RUN FREQ MODE INPUT; then up to three pages, the oldest first: @g N AGE_MS PROTO RATE FUNC KIND CAP, its text in @t |...| lines
+static void web(const char *s)
+{
+	char b[180], *o;
+	uint32_t gen = number(&s), had = number(&s), count = s_pager ? s_pager->seq : 0u, now;
+	unsigned have = s_pager ? s_pager->pages() : 0u, sent = 0;
+
+	o = cap_text(Put(b, "@w "), s_gen);
+	o = cap_text(Put(o, " "), count);
+	o = PutInt(Put(o, " "), s_run);
+	o = cap_text(Put(o, " "), s_run ? s_freq : APP_Vfo()->freq);
+	o = PutInt(Put(o, " "), s_mode);
+	Put(o, s_modem || (s_run && !s_wire) ? " CHIP" : APP_RxInternal() ? " INT" : " WIRE");
+	MON_Line(b);
+	if (gen != s_gen || had > count)
+		had = 0;
+	if (count - had > have)
+		had = count - have;
+	now = s_pager ? s_pager->samples / 24u : 0u;
+	for (; had < count && sent < 3u; sent++) {
+		const PagerPage &p = s_pager->page[count - ++had];
+		o = cap_text(Put(b, "@g "), had);
+		o = cap_text(Put(o, " "), now > p.at ? now - p.at : 0u);
+		o = PutInt(Put(o, " "), p.proto);
+		o = PutInt(Put(o, " "), p.rate);
+		o = PutInt(Put(o, " "), p.func);
+		o = PutInt(Put(o, " "), p.kind);
+		cap_text(Put(o, " "), p.cap);
+		MON_Line(b);
+		for (unsigned at = 0; at < p.len; at += 126u) {
+			o = Put(b, "@t |");
+			for (unsigned i = at; i < p.len && i < at + 126u; i++)
+				*o++ = p.text[i];
+			Put(o, "|");
+			MON_Line(b);
+		}
+	}
 }
 
 static bool command(const char *s)
@@ -749,6 +844,10 @@ static bool command(const char *s)
 	bool neg = false, has = false;
 	char c = *s++;
 
+	if (c == 'w') {
+		web(s);
+		return true;
+	}
 	while (*s == ' ')
 		s++;
 	if (*s == '-')
@@ -763,8 +862,14 @@ static bool command(const char *s)
 			return false;
 		start((uint32_t)v);
 		break;
+	case 'l':
+		if (!s_pager)
+			return false;
+		start(APP_Vfo()->freq);
+		break;
 	case 'x':
 		stop();
+		s_row = 0;
 		break;
 	case 'r': case 'v': case 'k': case 'o':
 		if (!has || (c == 'r' && (v < 0 || v > 3)) || (c == 'v' && (v < 0 || v > 7)) || v < -2000 || v > 2000)
@@ -835,6 +940,8 @@ static void enter(void)
 	s_chip_syncs = s_chip_late = 0;
 	s_chip_ri = 0;
 	s_chip_rate = s_rate_kept = 1;
+	s_part = s_tone = 0;
+	s_tone_ms = 0;
 	s_chip_var = 3;
 	s_filters = 1;
 	s_offset = 0;
@@ -849,6 +956,7 @@ static void enter(void)
 	s_pager = (Pager *)malloc(sizeof(Pager));
 	if (s_pager)
 		s_pager->init();
+	new_list();
 	gMonApp = command;
 }
 
@@ -868,4 +976,4 @@ static void leave(void)
 }
 
 USER_APP_RX("PAGER", enter, key, tick, leave,
-            "POCSAG AND FLEX\nMENU  LISTEN/STOP\nUP/DN  TUNE/PAGE\n4 6  PAGE\n1 2 3  ALL/POCSAG/FLEX\n9  CHIP MODEM\n7  ITS RATE\n#  CLEAR\nEXIT  STOP/LEAVE");
+            "POCSAG AND FLEX\nMENU  LISTEN/STOP\nUP/DN  TUNE/PAGE\n4 6  PAGE  0  ITS REST\n8  SOUND\n1 2 3  ALL/POCSAG/FLEX\n9  CHIP MODEM\n7  ITS RATE\n# THEN UP  CLEAR\nEXIT  STOP/LEAVE");
