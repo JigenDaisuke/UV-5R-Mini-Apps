@@ -14,7 +14,7 @@
 #include "a2dp.h"
 #include "sbc.h"
 
-#define APP_VERSION "2.4"
+#define APP_VERSION "2.7"
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "AUDIO_On"
 #define APP_RESIDENT 1                   /* RAM of its own: it stays connected while other apps are open */
@@ -34,9 +34,9 @@ typedef struct { uint8_t addr[6]; uint8_t key[16]; char name[18]; } Pair_t;
 typedef struct { uint8_t n, src; uint16_t fm10; uint8_t rate, spare; Pair_t d[NPAIR]; } Cfg_t;   /* fm10: the FM station in 100 kHz */
 _Static_assert(sizeof(Cfg_t) <= 256, "what an app can keep");
 enum { SRC_ALL, SRC_FM, SRC_TUNE, SRC_COUNT };  /* all: what the radio itself plays (the wire, the key beeps, the FM radio if it is on) */
-#define RATES 3u                         /* the SBC bitpool and what it makes in kbit/s (joint stereo, 44.1 kHz) */
-static const uint8_t BITPOOL[RATES] = { 8, 11, 15 };
-static const char *const RATE_NAME[RATES] = { "80 KBPS", "96 KBPS", "118 KBPS" };
+#define RATES 5u                         /* the SBC bitpool and what it makes in kbit/s (joint stereo, 44.1 kHz) */
+static const uint8_t BITPOOL[RATES] = { 8, 11, 15, 24, 35 };
+static const char *const RATE_NAME[RATES] = { "80 KBPS", "96 KBPS", "118 KBPS", "168 KBPS", "229 KBPS" };
 enum { V_HOME = 1, V_PAIR, V_FORGET, V_TUNE };
 static uint8_t s_view, s_drawn, s_row;   /* the screen wanted, the one on the glass, the line picked */
 static uint32_t s_look_t;
@@ -48,7 +48,10 @@ typedef struct {                         /* a sound from the radio, from its int
 } SRing_t;
 #define FM_RATE   37500u                 /* what the FM block delivers: with any other figure here the speaker is starved or flooded */
 #define FM_RING   2048u                  /* 55 ms at 37 500 a second: an app drawing its screen longer than that loses sound */
-#define AUX_RING  512u                   /* the wire and the key beeps */
+#define BEEP_RING 1024u                  /* 43 ms at 24 kHz: a packet of 8 frames takes 23 ms of a source at once */
+#define BEEP_LEAD 620u
+#define VOICE_LEAD 1200u                 /* 150 ms at 8 kHz, in the same ring: a decoder's turn of the main loop takes up to 130 */
+#define WIRE_LEAD 960u                   /* the wire has the FM radio's ring (85 ms of it): one of them runs. 40 ms are kept ready: the main loop is late now and then, and a gap is a pop */
 
 typedef struct {
 	uint16_t rw, rr;
@@ -57,10 +60,10 @@ typedef struct {
 	uint8_t  tmp[300];
 	SbcEnc_t enc;
 	int16_t  pcm[128];
-	uint8_t  frames[320];
-	uint8_t  media[340];                 /* a packet with them */
-	SRing_t  wire, fm, beep;             /* the radio's sound: the wire, the FM radio, the key beeps */
-	int16_t  d_wire[AUX_RING], d_fm[FM_RING], d_beep[AUX_RING];
+	uint8_t  frames[336];
+	uint8_t  media[356];                 /* a packet with them */
+	SRing_t  wire, fm, beep, voice;      /* the radio's sound: the wire, the FM radio, the key beeps, an app's decoded voice */
+	int16_t  d_fm[FM_RING], d_beep[BEEP_RING];
 	Dev_t    dev[NDEV];
 	Cfg_t    cfg;
 	Dev_t    cur;                        /* the device in use or being called */
@@ -226,12 +229,14 @@ static void enter(void)
 		return;
 	W = &s_work;
 	memset(W, 0, sizeof *W);
-	W->wire.d = W->d_wire;
-	W->wire.size = AUX_RING;
+	W->wire.d = W->d_fm;
+	W->wire.size = FM_RING;
 	W->fm.d = W->d_fm;
 	W->fm.size = FM_RING;
+	W->voice.d = W->d_fm;
+	W->voice.size = FM_RING;
 	W->beep.d = W->d_beep;
-	W->beep.size = AUX_RING;
+	W->beep.size = BEEP_RING;
 	cfg_load();
 	if (W->cfg.n && (APP_AtBoot(-1) & 2)) {   /* at power-on only: the last one; opening the app connects nothing */
 		Dev_t d;
@@ -266,6 +271,7 @@ static bool bt_begin(void)
 	}
 	s_live = true;
 	gBtRaw.spare[0] = BT_KIND_PHONES;    /* the top bar shows headphones */
+	gBtRaw.spare[1] = 1;                 /* and they get an app's decoded voice */
 	BT_ClassicLink(0, pump);
 	BTC_Init(&HOST, gRadioName, 0x001F00u);
 	BTC_Start();
@@ -287,7 +293,7 @@ static void teardown(void)
 			BT_Raw(false);
 		return;
 	}
-	gBtRaw.spare[0] = 0;
+	gBtRaw.spare[0] = gBtRaw.spare[1] = 0;
 	gBtRaw.links = 0;
 	if (!W)
 		return;
@@ -398,6 +404,8 @@ static void drain(void)
 
 /* ---- the radio's own sound: the wire (the receiver's audio, if the radio has the wire), the FM radio and the key beeps, mixed */
 static bool s_wire_on, s_mir_on;
+static volatile uint32_t s_fm_ms;        /* when the FM radio was last heard */
+static volatile uint32_t s_voice_ms;     /* and an app's voice */
 
 static void ring_put(SRing_t *q, int16_t v)
 {
@@ -421,7 +429,9 @@ static void mirror_cb(uint8_t src, const int16_t *x, uint32_t n)
 {
 	if (!W)
 		return;
-	if (src == FMRX_MIRROR_FM) {         /* left, right at 41 667 a second: one channel. In the FM interrupt: kept short */
+	if (src == FMRX_MIRROR_FM && s_wire_on)
+		s_fm_ms = SYSTEM_Ms();           /* the FM RADIO app plays: input_tick gives it the ring */
+	else if (src == FMRX_MIRROR_FM) {    /* left, right at 41 667 a second: one channel. In the FM interrupt: kept short */
 		uint16_t w = W->fm.w;
 		uint32_t room = (uint32_t)FM_RING - (uint16_t)(w - W->fm.r);
 
@@ -430,8 +440,15 @@ static void mirror_cb(uint8_t src, const int16_t *x, uint32_t n)
 		for (uint32_t i = 0; i < n; i++, w++)
 			W->d_fm[w & (FM_RING - 1u)] = x[2u * i];
 		W->fm.w = w;
-	} else {                             /* a key beep, 48 000 a second */
+		s_fm_ms = SYSTEM_Ms();
+	} else if (src != FMRX_MIRROR_BEEP) {
+		if (s_wire_on)                   /* the ring is not free yet: input_tick sees to it */
+			n = 0;
+		s_voice_ms = SYSTEM_Ms();
 		for (uint32_t i = 0; i < n; i++)
+			ring_put(&W->voice, x[i]);
+	} else {                             /* a key beep, 48 000 a second */
+		for (uint32_t i = 0; i < n; i += 2u)   /* every other one is enough for a tone */
 			ring_put(&W->beep, x[i]);
 	}
 }
@@ -442,18 +459,21 @@ static void mirror_cb(uint8_t src, const int16_t *x, uint32_t n)
 #endif
 
 /* What the receiver hears, by the wire mod or the internal input (RX AUDIO). The internal input uses the DAC, which the key beeps
- * and the FM radio want too, so there it runs only while a station is heard; the wire runs all the time. Not while our FM radio
- * plays, nor while the phone gets the sound: the input is one. */
+ * and the FM radio want too, so it runs only while a station is heard; the wire too, as an app that decodes wants it for itself. Not while our FM radio
+ * plays (ours, or the FM RADIO app), nor while the phone gets the sound: the input is one. */
 static void input_tick(void)
 {
-	bool want = s_mir_on && !s_fm && !AUDIO_On() && (!APP_RxInternal() || RADIO_State() == RADIO_RX_OPEN);
+	bool want = s_mir_on && !s_fm && SYSTEM_Ms() - s_fm_ms > 300u && SYSTEM_Ms() - s_voice_ms > 300u && !AUDIO_On() && RADIO_State() == RADIO_RX_OPEN;
 
 	if (want == s_wire_on)
 		return;
-	if (want)
+	if (want) {
+		W->fm.r = W->fm.w;               /* one ring: what the other left is not this one's */
+		W->wire.r = W->wire.w;
 		s_wire_on = APP_RxStart(wire_tap);
-	else {
+	} else {
 		WIRE_Stop();
+		W->wire.r = W->wire.w;
 		s_wire_on = false;
 	}
 }
@@ -474,11 +494,11 @@ static void radio_src(bool on)
 	}
 }
 
-typedef struct {                         /* one source at the stream's rate: a straight line between two samples, the rest of a DC level taken off */
+typedef struct {                         /* one source at the stream's rate: a curve through four samples (a straight line dulls the FM radio's highs), the rest of a DC level taken off */
 	uint32_t ph, step;                   /* position between a and b (16 bits), and the step an output sample */
-	int32_t  a, b, dc;
+	int32_t  z, a, b, c, dc;             /* the samples: the one before, the two around, the next */
 } Rs_t;
-static Rs_t s_rs[3];
+static Rs_t s_rs[4];
 
 /* a source, added into a block of the stream's samples (half: at half level). The FM radio on keeps the main loop short of
  * time, so this is one tight loop a source, and a source with nothing to say costs nothing */
@@ -487,9 +507,9 @@ static void rs_add(Rs_t *r, SRing_t *q, bool dcoff, unsigned half, int16_t *out)
 	uint32_t ph = r->ph, step = r->step;
 	uint16_t qr = q->r, qw = q->w, mask = (uint16_t)(q->size - 1u);
 	const int16_t *d = q->d;
-	int32_t va = r->a, vb = r->b, dc = r->dc;
+	int32_t vz = r->z, va = r->a, vb = r->b, vc = r->c, dc = r->dc;
 
-	if (qr == qw && !va && !vb)
+	if (qr == qw && !va && !vb && !vc)
 		return;
 	for (unsigned i = 0; i < 128u; i++) {
 		int32_t v;
@@ -499,7 +519,9 @@ static void rs_add(Rs_t *r, SRing_t *q, bool dcoff, unsigned half, int16_t *out)
 			int32_t x = 0;
 
 			ph -= 65536u;
+			vz = va;
 			va = vb;
+			vb = vc;
 			if (qr != qw) {
 				x = d[qr & mask];
 				qr++;
@@ -509,25 +531,33 @@ static void rs_add(Rs_t *r, SRing_t *q, bool dcoff, unsigned half, int16_t *out)
 					x = x > 32767 ? 32767 : x < -32767 ? -32767 : x;
 				}
 			}
-			vb = x;
+			vc = x;
 		}
-		v = out[i] + ((va + (((vb - va) * (int32_t)(ph >> 2)) >> 14)) >> half);
+		{
+			int32_t t = (int32_t)(ph >> 4);      /* 12 bits */
+			int32_t c3 = (3 * (va - vb) + vc - vz) >> 1, c2 = vz + 2 * vb - ((5 * va + vc) >> 1), c1 = (vb - vz) >> 1;
+
+			v = va + (((((((c3 * t) >> 12) + c2) * t) >> 12) + c1) * t >> 12);
+			v = out[i] + (v >> half);
+		}
 		out[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 	}
 	q->r = qr;
 	r->ph = ph;
+	r->z = vz;
 	r->a = va;
 	r->b = vb;
+	r->c = vc;
 	r->dc = dc;
 }
 
 static void rs_start(uint32_t fs)
 {
-	static const uint32_t SRC[3] = { WIRE_RATE, FM_RATE, 48000u };
+	static const uint32_t SRC[4] = { WIRE_RATE, FM_RATE, 24000u, 8000u };
 
-	for (unsigned i = 0; i < 3u; i++) {
+	for (unsigned i = 0; i < 4u; i++) {
 		s_rs[i].ph = 0;
-		s_rs[i].a = s_rs[i].b = 0;
+		s_rs[i].z = s_rs[i].a = s_rs[i].b = s_rs[i].c = 0;
 		s_rs[i].step = (uint32_t)(((uint64_t)SRC[i] << 16) / fs);
 	}
 	s_rs[0].dc = s_rs[1].dc = 0;
@@ -538,13 +568,50 @@ static void rs_start(uint32_t fs)
 	}
 }
 
+#define WIRE_GAIN 10
+static int32_t s_top;                    /* the receiver's loudest of the last second or two */
+static bool s_wire_run, s_beep_run, s_voice_run;      /* they have their lead, and are played */
+
+static bool ready(const SRing_t *q, bool run, uint16_t lead)
+{
+	uint16_t have = (uint16_t)(q->w - q->r);
+
+	return have >= lead || (run && have >= 80u);   /* less than a frame takes: it has ended, or the lead is used up */
+}
+
 static void radio_block(int16_t *out)
 {
+	bool was_run = s_wire_run;
+
+	s_wire_run = ready(&W->wire, s_wire_run, WIRE_LEAD);
+	s_beep_run = ready(&W->beep, s_beep_run, BEEP_LEAD);
 	for (unsigned i = 0; i < 128u; i++)
 		out[i] = 0;
 	rs_add(&s_rs[1], &W->fm, true, 1u, out);            /* the FM radio's noise reaches full scale: half of it */
-	rs_add(&s_rs[0], &W->wire, true, 0u, out);
-	rs_add(&s_rs[2], &W->beep, false, 0u, out);
+	if (s_wire_run) {
+		int32_t top = 0, gain;
+
+		if (!was_run) {                  /* a station comes on: its rest level is known from what waits, so it starts without a thump */
+			int32_t sum = 0;
+
+			for (unsigned i = 0; i < 512u; i++)
+				sum += W->d_fm[(W->wire.r + i) & (FM_RING - 1u)];
+			s_rs[0].dc = sum / 2;            /* the mean, 8 bits up */
+		}
+		rs_add(&s_rs[0], &W->wire, true, 0u, out);
+		/* the receiver's sound is some 20 dB under a broadcast station's: raised, less for a loud one, so nothing is clipped */
+		for (unsigned i = 0; i < 128u; i++)
+			top = out[i] > top ? out[i] : -out[i] > top ? -out[i] : top;
+		s_top = top > s_top ? top : s_top - (s_top >> 9);
+		gain = s_top > 2600 ? 26000 * 16 / s_top : WIRE_GAIN * 16;
+		for (unsigned i = 0; i < 128u; i++)
+			out[i] = (int16_t)(out[i] * gain / 16);
+	}
+	s_voice_run = !s_wire_on && ready(&W->voice, s_voice_run, VOICE_LEAD);
+	if (s_voice_run)
+		rs_add(&s_rs[3], &W->voice, false, 0u, out);
+	if (s_beep_run)
+		rs_add(&s_rs[2], &W->beep, false, 0u, out);
 }
 
 /* ---- the sound: a tone, in real time */
@@ -552,12 +619,48 @@ static uint32_t s_t0, s_sent;            /* when streaming began, and the frames
 static uint32_t s_phase;
 static const uint16_t TUNE[] = { 262, 294, 330, 349, 392, 440, 494, 523, 494, 440, 392, 349, 330, 294 };   /* a C major scale up and down, 300 ms a note */
 static uint8_t  s_freq_seen;
+static bool     s_by_fm;                 /* the FM radio's samples set the pace, not the clock */
+#define LATE_MAX 64u                     /* frames, 186 ms: further behind, the sound goes on from now */
 
 static const int16_t SINE[32] = { 0, 3196, 6270, 9102, 11585, 13623, 15137, 16069, 16384, 16069, 15137, 13623, 11585, 9102, 6270, 3196,
 	0, -3196, -6270, -9102, -11585, -13623, -15137, -16069, -16384, -16069, -15137, -13623, -11585, -9102, -6270, -3196 };
 
 static uint32_t s_calls, s_fail;
-static uint8_t s_pend;                   /* frames encoded and waiting for room in the controller */
+static uint8_t s_have;                   /* frames of the next packet that are encoded */
+static uint8_t s_pend;                   /* a whole packet of them, waiting for room in the controller */
+
+/* A weak link (a hand around the radio, the speaker behind a body) sends every packet several times. What waits then grows, and the
+ * sound would be late and lost: fewer bits at once, and back up slowly. */
+static uint8_t  s_pool;                  /* the bitpool now */
+static uint32_t s_pool_t;                /* when it last changed */
+
+static void adapt(bool refused)
+{
+	uint8_t top = A2DP_Bitpool(), low = A2DP_BitpoolLow(), wait = gBtRaw.spare[2];   /* in 16 bytes; 0 on a system without it */
+	uint32_t t = SYSTEM_Ms();
+
+	if (low < 8u)
+		low = 8u;
+	if (low > top)
+		low = top;
+	if (refused || wait > 190u) {
+		s_pool = low;
+		s_pool_t = t + 2000u;
+	} else if (wait > 110u) {
+		if ((int32_t)(t - s_pool_t) + 2000 > 80) {
+			s_pool = (uint8_t)(s_pool * 3u / 4u);
+			if (s_pool < low)
+				s_pool = low;
+			s_pool_t = t + 2000u;
+		}
+	} else if (wait > 60u) {
+		if ((int32_t)(t - s_pool_t) > -500)
+			s_pool_t = t + 500u;         /* not yet */
+	} else if (s_pool < top && (int32_t)(t - s_pool_t) > 0) {
+		s_pool = (uint8_t)(s_pool + 2u > top ? top : s_pool + 2u);
+		s_pool_t = t + 300u;
+	}
+}
 
 static void stream(void)
 {
@@ -566,60 +669,79 @@ static void stream(void)
 
 	if (!W || !A2DP_CanSend()) {
 		s_freq_seen = 0;
-		s_pend = 0;
+		s_have = s_pend = 0;
 		return;
 	}
 	if (!s_freq_seen) {
 		SBC_Init(&W->enc, A2DP_Freq(), A2DP_Bitpool());
 		SBC_SetStereo(&W->enc, A2DP_Stereo());
 		SBC_SetJoint(&W->enc, A2DP_Joint());
+		s_pool = A2DP_Bitpool();
+		s_pool_t = SYSTEM_Ms();
 		s_freq_seen = 1;
 		s_phase = 0;
 		rs_start(A2DP_Freq() == 3u ? 48000u : 44100u);
 		s_t0 = SYSTEM_Ms();
 		s_sent = 0;
-		s_pend = 0;
+		s_have = s_pend = 0;
 	}
 	s_calls++;
+	adapt(false);
 	each = SBC_FrameSize(&W->enc);
 	fs = A2DP_Freq() == 3u ? 48000u : 44100u;
-	for (unsigned round = 0; round < 32u; round++) {     /* the main loop pass can be slow: send all that is due, as long as the controller takes it */
+	for (unsigned round = 0; round < 100u; round++) {     /* the main loop pass can be slow: send all that is due, as long as the controller takes it */
 		if (!s_pend) {
 			unsigned count;
+			bool by_fm = s_tone == 2u && (s_fm || (!s_wire_on && SYSTEM_Ms() - s_fm_ms < 300u));
 
-			if (s_tone == 2u && s_fm)    /* the FM radio sets the pace: a frame for each frame's worth of its samples, however the clocks differ */
-				due = s_sent + (uint16_t)(W->fm.w - W->fm.r) / ((128u * FM_RATE) / fs + 1u);
+			if (by_fm != s_by_fm) {      /* the clock counts from here again */
+				s_by_fm = by_fm;
+				s_t0 = SYSTEM_Ms();
+				s_sent = 0;
+			}
+			if (by_fm)                   /* the FM radio sets the pace: a frame for each frame's worth of its samples, however the clocks differ */
+				due = s_sent + s_have + (uint16_t)(W->fm.w - W->fm.r) / ((128u * FM_RATE) / fs + 1u);
 			else
 				due = (uint32_t)((uint64_t)(SYSTEM_Ms() - s_t0) * fs / 1000u / 128u);
-			if (due <= s_sent)
+			if (due <= s_sent + s_have)
 				return;
+			if (!by_fm && due - s_sent > LATE_MAX)
+				s_sent = due - LATE_MAX; /* sent late it only keeps the link full, and the speaker drops it */
 			/* 8 frames a packet: the link sends it in pieces of 27 bytes, and at 35 bytes a frame 8 fill 11 pieces exactly.
-			 * Fewer frames a packet left pieces mostly empty, and with the FM radio on the link had no more to give. */
-			if (due - s_sent < 8u)
-				return;
+			 * Fewer frames a packet left pieces mostly empty, and with the FM radio on the link had no more to give. Each frame is
+			 * encoded as soon as its sound is there: waiting for all 8 kept the FM radio's buffer half full, and it ran over. */
+			if (!s_have) {               /* a packet's frames are all of one size */
+				W->enc.bitpool = s_pool;
+				each = SBC_FrameSize(&W->enc);
+			}
 			count = 8u;
-			if (count * (unsigned)each > 300u)
-				count = 300u / (unsigned)each;
-			for (unsigned f = 0; f < count; f++) {
-				if (s_tone == 2u) {          /* the radio's sound */
-					radio_block(W->pcm);
-					SBC_Encode(&W->enc, W->pcm, W->frames + f * each);
-					continue;
-				}
-				uint32_t hz = s_tone == 1u ? TUNE[(((s_sent + f) * 128u) / (fs * 3u / 10u)) % (sizeof TUNE / sizeof TUNE[0])] : s_tone;
+			if (count * (unsigned)each > sizeof W->frames)
+				count = sizeof W->frames / (unsigned)each;
+			if (s_tone == 2u)            /* the radio's sound */
+				radio_block(W->pcm);
+			else {
+				uint32_t hz = s_tone == 1u ? TUNE[(((s_sent + s_have) * 128u) / (fs * 3u / 10u)) % (sizeof TUNE / sizeof TUNE[0])] : s_tone;
 
 				for (unsigned i = 0; i < 128; i++) {
 					s_phase += hz * 32u * 65536u / fs;
 					W->pcm[i] = s_tone ? (int16_t)(SINE[(s_phase >> 16) & 31u] / 2) : 0;
 				}
-				SBC_Encode(&W->enc, W->pcm, W->frames + f * each);
 			}
+			SBC_Encode(&W->enc, W->pcm, W->frames + s_have * (unsigned)each);
+			if (++s_have < count)
+				continue;
+			s_have = 0;
 			s_pend = (uint8_t)count;
 		}
 		if (A2DP_Send(W->frames, s_pend, (uint16_t)each) != 0) {
+			drain();                     /* the controller's word that it took the last ones waits here: 4 packets a pass were too few */
+			if (A2DP_Send(W->frames, s_pend, (uint16_t)each) == 0)
+				goto sent;
+			adapt(true);
 			s_fail++;
 			return;
 		}
+sent:
 		s_sent += s_pend;
 		s_pend = 0;
 	}
@@ -729,7 +851,7 @@ static void pump(void)
 		s_redraw = true;
 	was = st;
 	if (BTC_Linked())
-		s_last_call = SYSTEM_Ms();           /* a link that drops is called again 8 s later */
+		s_last_call = SYSTEM_Ms() - 6500u;   /* a link that drops is called again 1.5 s later, then every 8 s */
 	else if (s_want && SYSTEM_Ms() - s_last_call > 8000u) {
 		s_last_call = SYSTEM_Ms();
 		if (pair_of(W->cur.addr) < 0 && ++s_tries >= NEW_TRIES) {

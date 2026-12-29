@@ -21,6 +21,7 @@ uint8_t A2DP_Error(void);                /* what went wrong: 1 L2CAP refused, 2 
 uint8_t A2DP_Reject(void);
 uint8_t A2DP_Freq(void);                 /* SBC frequency index chosen: 2 for 44.1 kHz, 3 for 48 kHz */
 uint8_t A2DP_Bitpool(void);              /* the bitpool the sink takes (the app asks the encoder for it) */
+uint8_t A2DP_BitpoolLow(void);           /* the lowest it takes */
 void    A2DP_SetWanted(uint8_t bitpool); /* the bitpool we would like (clamped to the sink's range) */
 void    A2DP_SetStereo(bool on);         /* ask for stereo (the same sound on both channels) instead of mono; before the call */
 bool    A2DP_Joint(void);                /* the sink was given joint stereo */

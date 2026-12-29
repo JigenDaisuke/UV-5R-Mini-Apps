@@ -11,7 +11,7 @@ type that number to jump to it. The numbers are the menu's, so they shift as app
 details (who, which group) and the speaker stays silent, because the radio's sound output is busy listening. With Listen on
 (the Remote page) the decoded voice goes to the phone; not yet tried with a real call. SSTV pictures, FLEX pages and
 analog sound for Listen work either way. Each app looks for the wire when it opens, says what it found, and uses the wire if it
-is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems before RX AUDIO only support the wire.
+is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems before RX AUDIO only support the wire, except in SSTV.
 
 | App | What | Category |
 | --- | --- | --- |
@@ -41,17 +41,19 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [OK FREQS](okfreq) | Czech frequencies: calling, OK0 repeaters with shift and tone, shared channels, PMR446, air | Tools |
 | [PAGER](pager-decoder) | **Experimental.** POCSAG 512/1200/2400 and FLEX 1600/3200/6400 at the same time, no wire needed. As modes too | Listen |
 | [REFLEX](reflex) | how fast are you | Games |
+| [RAILROAD](railroad) | the analog railroad channels of the AAR (US and Canada), scanned with the radio's squelch; receive only | Listen |
 | [RNS TNC](rns_tnc) | **Experimental; TX and cable/BLE links bench-tested; 1200/2200 RX with own 2x-sampling decoder and FX.25.** A KISS TNC for Reticulum: frequency, RX/TX counters and Reticulum logo on screen; MTU 224, no AX.25 header | Digital |
 | [SAT](sat) | FM satellites with the Doppler shift followed; receive only | Listen |
 | [SDR](sdr) | a panadapter: the band as a spectrum over a waterfall; listening in FM, NFM, AM or USB with the station's tone read; the strongest signals listed, your channels marked, bands, skips, and one frequency's level big; receive only | Listen |
 | [SOFT TNC](softtnc) | a KISS TNC for APRS and packet radio (1200 Bd), over Bluetooth or the cable, that decodes the received sound in software; a [web page](https://uv5r-tnc.ok1cdj.com/) with a packet terminal; **no hardware modification needed** | Digital |
-| [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; either RX AUDIO input | Digital |
+| [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; **no hardware modification needed** | Digital |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
 | [DECK](deck) | the radio run from a full screen page: frequency, signal graph, tuning, squelch, channels; the page cannot transmit | Tools |
 | [WEB DEMO](webdemo) | an example for app writers: an app with a [web page of its own](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/main/docs/WEB-APPS.md) in `web/` | Tools |
 | [YSF](ysf) | **Tested on a real radio (NRFB V0.05).** Yaesu System Fusion calls with voice (DN and VW); receive only; **no voice on the speaker without the wire mod** | Listen |
 | [ZONES](zones) | lists the zones (written by the CPS or Codeplug Studio) and a zone's channels, and puts the selected side in a zone; needs a system with the zone feature table | Tools |
 | [AUDIO LINK](audiolink) | what the radio hears, to a phone over Bluetooth; press Listen on the Remote tab | Bluetooth |
+| [BT SPEAKER](btspeaker) | the radio as a Bluetooth speaker for a phone or PC, or its sound as an FM broadcast; needs a system with classic Bluetooth | Bluetooth |
 | [BEEP REPLY](beep_reply) | answers with a call sign in Morse after receiving a signal | Tools |
 | [DROP FOUR](dropfour) | four in a row, against the radio or a second player | Games |
 | [FLASH MAP](flashmap) | a read-only map of the external flash, with a hex or text dump | Tools |
@@ -73,7 +75,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [ENHANCED SPECTRUM](spectrum2) | the UV-K5 spectrum | Tools |
 | [THEME](theme) | the colors and fonts of the radio's screens | Tools |
 | [TNC BLE](tnc_ble) | a KISS TNC over Bluetooth for phone APRS apps, or over the cable | Bluetooth |
-| [APRS](aprs) | positions, stations heard and messages; BLE GPS position updates (paired phone) with BLE on/off, $GPS or NMEA format and SAVE POS options; ISO 3166-1 country frequency templates, VHF and UHF where available; background `MODULATION = APRS` receive and test notes in [aprs/README.md](aprs/README.md) | Digital |
+| [APRS](aprs) | positions, stations heard and messages; 16-entry inbox for individual messages, received alerts/emergencies, general bulletins/announcements and configured `LISTEN GROUP 1/2` standard group bulletins with notifications; reply-ACK, retries, BLE GPS position updates (paired phone, `$GPS` or NMEA, SAVE POS), ISO 3166-1 country frequency templates; background `MODULATION = APRS` receive and test notes in [aprs/README.md](aprs/README.md) | Digital |
 | [BLE SCAN](btscan), [BLE SPAM](blespam), [BT BEACON](btbeacon), [BT CHIRP](btchirp), [BT INFO](btinfo), [BT SERIAL](btserial), [FIND HUB](findhub) | Bluetooth tools | Bluetooth |
 | [CHANNELS](chbook), [FREQ COPY](fcopy), [FREQ LIST](freqlist), [HAM REF](hamref), [MORSE](morseapp), [SIGNAL METER](meter), [SPECTRUM](spectrum), [TIMER](timer), [WATERFALL](waterfall) | were part of the system until 1.0.17 | Tools |
 | [MARINE](marine), [SNAKE](snake), [SUB-GHZ](subghz), [TEXT](text) | were part of the system until 1.0.17 | Listen, Games, Digital |
@@ -116,6 +118,8 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
 | `news` | what this version brought, in a few words (optional) |
 | `needs` | a system function that an older system may not have (optional) |
 | `system` | the oldest system it installs on, "1.0.18" for example (optional). The site builds it only for that system and newer |
+| `classic` | `true`: it needs classic Bluetooth. The page then installs it only on a radio whose system has it (optional) |
+| `fmtx` | `true`: it can send out on the FM broadcast band. The card says so when the radio's system has that switched off (optional) |
 | `warning` | a warning on the card, with the same link format (optional) |
 | `quiet` | `true`: its keys leave dual watch alone, for games (optional) |
 | `id` | only for the apps that were part of the firmware once |

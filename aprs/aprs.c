@@ -5,9 +5,12 @@
  * with the UHF channel of AR, EU, JP, AU and NZ when there is one; or a typed FREQ);
  * the VFO is put back when it closes, and nothing is saved meanwhile (APP_HoldSaves).
  *
- *   Receive   through the BK4819's FSK modem (radio/fskrx.c, experimental, not tried on a radio yet). Heard
- *             stations are listed newest first: call, kind, distance (when both positions are known). The line under
- *             the title shows how far the receiver gets: sync words found, good frames, bad checksums.
+ *   Receive   through the BK4819's FSK modem. Heard stations are listed newest first: call, kind, distance or age;
+ *             the detail shows the APRS symbol name in words and the text; the line under the title shows sync
+ *             words found, good frames and bad checksums. The bounded 16-entry inbox keeps individual messages,
+ *             received alerts/emergencies, general bulletins, announcements and configured group bulletins; only
+ *             individual messages to us are ACKed. Redraws and the BLE link pause for carrier, TX or a confirmed
+ *             preamble/frame (several flag pairs within 150 ms), not for isolated noise flag pairs.
  *   Send      1 sends our position report now (radio/aprs.c, Bell 202 1200/2200 from the BK4819's tone generator,
  *             keyed by the app with RADIO_TxTone(17, false) + REG_71/72 to avoid the NRFB 1.0.26 TxMonitor REG_48
  *             bug), through the normal transmit checks (TX lock: only where the radio may transmit). With BEACON set,
@@ -15,18 +18,17 @@
  *   Settings  * : MENU picks a row, UP/DOWN change it (call sign, position and frequency are typed), MENU keeps it,
  *             EXIT puts it back. FREQ is typed in MHz (none: AUTO, the radio's region); REGION chooses AUTO or an
  *             APRS frequency template labelled with its ISO 3166-1 code (VHF for the main countries; UHF for AR,
- *             EU, JP, AU and NZ), and CUSTOM when FREQ was typed to something else. The frequency is kept in the
- *             app's own flash, as are the BLE, FORMAT and SAVE POS options (OPT_KEY).
- *             The rows: FREQ, REGION, call sign (keypad letters, ui/textentry.h: 2 = A B C 2 ..., F numbers), SSID,
- *             icon, latitude and longitude (typed DDMM.m, * flips N/S or E/W), the beacon time, the receive mode
- *             (1200/2200 Bell 202 or 1200/2400 FFSK), BLE (the GPS serial link on/off), FORMAT ($GPS or NMEA) and
- *             SAVE POS (a BLE fix also writes the LAT/LON settings). The settings screen scrolls its eight rows;
- *             the list screen shows Callsign: xxxx (yellow) and under it the latest BLE position (DDMM.mmN/DDDMM.mmW) and
- *             its age together in blue. Kept with the radio's settings.
+ *             EU, JP, AU and NZ), and CUSTOM when FREQ was typed to something else. The rows: FREQ, REGION, CALL,
+ *             SSID, ICON, LAT, LON, BEACON, RX MODE (1200/2200 Bell 202 or 1200/2400 FFSK), BLE (GPS serial link),
+ *             FORMAT ($GPS or NMEA), SAVEPOS, ALERT, BLN NOTIF, ANN NOTIF, LISTEN GROUP 1: and LISTEN GROUP 2:.
+ *             The list screen shows Callsign: xxxx (yellow) and under it the latest BLE position and its age in blue.
+ *             The inbox, options and group names live in one checksummed STATE_KEY record (scratch in background,
+ *             flushed to flash in the foreground).
  *
- *   Messages  2 : who to, the text, SEND, and the last messages to us. One to us opens by itself (unless something is being
- *             typed or set), MENU answers it. Numbered messages to us are acknowledged; ours carry a number, and the
- *             screen says when the other station has it. Kept while the radio is on.
+ *   Messages  2 : TO, TEXT, SEND, then the inbox newest first. Individual messages to us open by themselves (unless
+ *             something is being typed or set), MENU answers them; numbered messages are ACKed and retried, and the
+ *             screen shows when the other station has ours. Bulletins, announcements, configured group bulletins and
+ *             alerts/emergencies are stored/notified as classified; * deletes the selected entry.
  *
  *   Mode      MODULATION can be APRS (as the data band of bigger radios): the main screen's side then decodes APRS on its
  *             own frequency in the background, its sound off. A station heard shows on the main screen's bottom for 8 s
@@ -40,7 +42,7 @@
  *             "$GPS,<lat>,<lon>\n" (signed decimal degrees) or an NMEA $GPRMC/$GPGGA line with a fix, and disconnects;
  *             FORMAT chooses which of the two is accepted. The fix is kept in RAM (1/100 minute) and used for beacons
  *             and distances; with SAVE POS on it also becomes the LAT/LON setting, otherwise those stay the static
- *             flash default.
+ *             flash default. The link pauses for TX, carrier or a confirmed preamble/frame and for 3 s after it.
  *
  * Keys on the list: UP/DOWN pick, MENU the station's details, 1 beacon, 2 messages, 3 alert beacon, 4 emergency
  * beacon, 0 the other receive mode, * settings, EXIT back. */
@@ -64,6 +66,7 @@
 #include "ui/status.h"
 #include "ui/textentry.h"
 #include "ui/theme.h"
+#include "aprs_inbox.h"
 
 const char *APRS_SymbolName(char table, char code, char *overlay);
 unsigned APRS_BuildBeaconAlert(const AprsConf_t *c, const char *prefix, bool emergency, uint8_t *frame, unsigned max);
@@ -83,16 +86,20 @@ typedef struct {
 
 enum { V_LIST, V_DETAIL, V_MSG, V_READ, V_TYPE, V_SET, V_EDIT, V_CONFIRM };   /* V_TYPE: a field of V_MSG */
 enum { S_FREQ, S_REGION, S_CALL, S_SSID, S_ICON, S_LAT, S_LON, S_BEACON, S_MODE,
-       S_BLE, S_FMT, S_SAVPOS, S_ALERT, S_N };
-#define FREQ_KEY   0x46525031u          /* the tag of the kept frequency */
-#define OPT_KEY    0x4F505431u          /* the tag of the app options (bit set below) */
-#define REGION_KEY 0x52454731u          /* the tag of the chosen REGION template index */
-#define PEND_KEY   0x50454E31u          /* the tag of the kept inbox (last messages) */
+       S_BLE, S_FMT, S_SAVPOS, S_ALERT, S_BLN, S_ANN, S_GBL1, S_GBL2, S_N };
+#define STATE_KEY  0x53544131u          /* "STA1": one app-storage record: options, groups, inbox */
+#define FREQ_KEY   0x46525031u          /* old keys, read only for migration */
+#define OPT_KEY    0x4F505431u
+#define REGION_KEY 0x52454731u
 #define OPT_BLE    0x01u                /* 1: BLE serial link for GPS fixes on */
 #define OPT_NMEA   0x02u                /* 1: NMEA $GPRMC/$GPGGA instead of $GPS */
 #define OPT_SAVEPOS 0x04u               /* 1: a BLE fix updates the LAT/LON setting */
 #define OPT_ALERT_SHIFT 3u              /* bits 3-4: 0 off, 1 !ALERT!, 2 !EMERGENCY! */
 #define OPT_ALERT_MASK  (3u << OPT_ALERT_SHIFT)
+#define OPT_BLN    0x20u                /* 1: notify on general bulletins (default ON) */
+#define OPT_ANN    0x40u                /* 1: notify on announcements (default ON) */
+#define OPT_MASK   0x7Fu
+#define OPT_DEFAULT (OPT_BLE | OPT_BLN | OPT_ANN)
 #define ALERT_OFF       0u
 #define ALERT_ALERT     1u
 #define ALERT_EMERGENCY 2u
@@ -145,10 +152,11 @@ static const struct { const char *iso, *label; uint32_t freq; } REGIONS[] = {
 #define R_N ((uint8_t)(sizeof REGIONS / sizeof REGIONS[0]))
 
 static AprsConf_t s_c;
-static uint8_t    s_opt = OPT_BLE, s_opt_kept = OPT_BLE;  /* OPT_* app options, kept in OPT_KEY */
+static uint8_t    s_opt = OPT_DEFAULT;    /* OPT_* app options, kept in the state record */
 static bool       s_gps_link;            /* BT_Init(gps_rx_cb) has the serial link */
-static uint32_t   s_freq, s_freq_kept;   /* 10 Hz units, 0: the region's */
-static uint8_t    s_region, s_region_kept;  /* chosen REGIONS index (R_AUTO) or 0xFF custom */
+static uint32_t   s_freq;                /* 10 Hz units, 0: the region's */
+static uint8_t    s_region = R_AUTO;     /* chosen REGIONS index (R_AUTO) or 0xFF custom */
+static char       s_grp[2][APRS_GRP_LEN] = { { ' ', ' ', ' ', ' ', ' ' }, { ' ', ' ', ' ', ' ', ' ' } };  /* configured group names, space padded */
 static uint32_t   s_old_freq;            /* the FREQ before editing the REGION row */
 static uint8_t    s_old_region;          /* the REGION index before editing it */
 static uint8_t    s_old;                 /* a choice row's value before UP/DOWN, for EXIT */
@@ -177,6 +185,11 @@ static void rx_start(void)
 }
 static bool       s_redraw;
 static uint8_t    s_drawn = 0xFF;        /* the view drawn last: another one needs the whole screen */
+static uint8_t    s_draw_step, s_draw_view;
+static bool       s_draw_active, s_draw_full;
+static uint16_t   s_step_mask;           /* targeted content steps to redraw (bit = view step) */
+static uint8_t    s_step_view;
+static bool       s_title_dirty;         /* frequency/region changed: redraw title on next settings step 0 */
 static char       s_say[22];
 static uint16_t   s_say_ms, s_stat_ms;
 static uint32_t   s_beacon_ms;           /* until the next timed beacon */
@@ -188,17 +201,19 @@ static uint8_t    s_ed_n;
 static bool       s_ed_neg;
 static TextEntry_t s_te;                 /* the call sign being typed, or a message */
 
-/* messages (as TA1JS's UV-K5 firmware does them): one being written, the last ones to us */
-#define INBOX_N  2u
+/* messages (as TA1JS's UV-K5 firmware does them): one being written, the bounded inbox in scratch/state */
 #define TEXT_N   40u
 #define ACK_MS   700u                    /* the other station's receiver needs a moment after its own transmission */
+#define MF_GRP1  0x10u                   /* Msg_t.flags: group bulletin slot 1 / 2 */
+#define MF_GRP2  0x20u
 typedef struct {
-	char     from[10], text[68], seq[6];
+	char     from[10], kind[7], text[68], seq[6];
 	uint32_t t;
-	bool     read;
+	uint8_t  read, flags;                /* flags: APRS_X_* and MF_GRP* */
 } Msg_t;
-static Msg_t    s_in[INBOX_N];           /* newest first */
+static Msg_t   *s_in;                    /* newest first, in the scratch state record */
 static uint8_t  s_in_n, s_read, s_mrow;  /* the one shown; the row: 0 TO, 1 TEXT, 2 SEND, then the messages */
+static uint8_t  s_msg_top;               /* first inbox entry shown in the 4-row window */
 static uint8_t  s_confirm_alert, s_confirm_from_set, s_confirm_old;   /* alert/emergency confirmation */
 static char     s_to[10], s_text[TEXT_N + 1u], s_typed[TEXT_N + 1u];
 static uint8_t  s_m_seq, s_m_acked;      /* 0 not sent, 1 sent, 2 acknowledged, 3 rejected, 4 failed */
@@ -213,24 +228,33 @@ static bool     s_m_new = true;          /* changed since it was sent */
 static char     s_ack_to[10], s_ack_seq[6];
 static uint16_t s_ack_ms;                /* until an acknowledgement goes out; 0 = none waits */
 
-/* Pending inbox across the background mode -> foreground app hand-over. Shared app RAM is cleared when the app
- * opens, and the storage API refuses saves from a background tick, so the inbox lives at a fixed offset in the
- * scratch RAM (already claimed by this app's receive decoder), tagged and checksummed; when the app opens in the
- * foreground it is copied into the app's own storage (PEND_KEY), from where it survives scratch reuse and power
- * cycles. */
-#define PEND_MAGIC     0x50454E44u      /* "PEND" */
-#define PEND_SCRATCH_OFF 1024u          /* after the two Dx_t receive streams at the start of scratch */
+/* The inbox, options and groups in a bounded checksummed record. Shared app RAM is cleared when the app opens
+ * and the storage API refuses saves from a background tick, so one State_t lives at a fixed offset in the scratch
+ * RAM already claimed by this app's receive decoder; it is copied to the app's own single flash record in the
+ * foreground. A single key is used because APP_Save keeps one newest record and its key. */
+#define STATE_MAGIC      0x41505253u    /* "APRS" */
+#define STATE_SCRATCH_OFF 1024u         /* after the two Dx_t receive streams at the start of scratch */
+#define FONT_SCRATCH_OFF  3072u         /* 320-byte 5x7 glyph table in RAM, after State_t */
 typedef struct {
 	uint32_t magic, crc;
 	uint8_t  n, pad[3];
-	Msg_t    m[INBOX_N];
-} Pend_t;
+	uint8_t  opt, region, rpad[2];
+	uint32_t freq;
+	char     grp[2][APRS_GRP_LEN];
+	Msg_t    m[APRS_BOX_N];
+} State_t;
 static uint8_t *s_scratch;              /* gScratch while this app holds it (set by the receive decoder) */
-static bool     s_pend_dirty;           /* foreground: app storage is older than the inbox */
-static uint32_t s_pend_try;             /* SYSTEM_Ms of the last foreground save attempt */
+static uint8_t  s_state_dirty;          /* foreground: app storage is older than the state record */
+static uint32_t s_state_try;            /* gAppsUptimeMs of the last foreground save attempt */
+static uint32_t s_key_ms;               /* gAppsUptimeMs of the last key handled by the app */
+#define STATE_IDLE_MS 1000u             /* save flash only after a second without a key */
 #define BLE_GUARD_MS 3000u              /* quiet time after the carrier before the BLE GPS link is used again */
 static bool     s_ble_seen;             /* the radio has been busy since start */
 static uint32_t s_ble_ms;               /* SYSTEM_Ms of the last radio activity (carrier, frame or TX) */
+static uint32_t s_flag_prev;            /* the last s_flagms value seen by the guarded activity check */
+static uint32_t s_flag_seen_ms;         /* SYSTEM_Ms of the previous flag-pair report */
+static uint32_t s_flag_burst_ms;        /* SYSTEM_Ms of the last confirmed flag burst (real preamble/frame) */
+static uint8_t  s_flag_hits;            /* consecutive flag-pair reports inside the preamble window */
 
 /* BLE GPS position updates: the phone writes a line to the BLE serial link (BT_Init handler below); the fix is kept
  * in RAM only, the LAT/LON setting stays the static default in flash. */
@@ -284,12 +308,12 @@ static const StorageFeature_t *store(void)
 	return st && st->size >= sizeof *st ? st : 0;
 }
 
-static Pend_t *pend_scratch(void)
+static State_t *state(void)
 {
-	return s_scratch ? (Pend_t *)(void *)(s_scratch + PEND_SCRATCH_OFF) : 0;
+	return s_scratch ? (State_t *)(void *)(s_scratch + STATE_SCRATCH_OFF) : 0;
 }
 
-static uint32_t pend_hash(const Pend_t *p)
+static uint32_t state_hash(const State_t *p)
 {
 	const uint8_t *b = (const uint8_t *)p + 8u;
 	uint32_t h = 2166136261u;
@@ -301,78 +325,203 @@ static uint32_t pend_hash(const Pend_t *p)
 	return h;
 }
 
-static bool pend_ok(const Pend_t *p)
+static bool state_valid(const State_t *p)
 {
-	if (!p || p->magic != PEND_MAGIC || p->n > INBOX_N || p->crc != pend_hash(p))
+	if (!p || p->magic != STATE_MAGIC || p->n > APRS_BOX_N || p->crc != state_hash(p))
 		return false;
 	for (unsigned i = 0; i < p->n; i++)
-		if (p->m[i].read > 1)
+		if (p->m[i].read > 1 || p->m[i].from[9] || p->m[i].kind[6] ||
+		    p->m[i].text[67] || p->m[i].seq[5])
 			return false;
 	return true;
 }
 
-static void pend_write_scratch(void)
+static void state_zero(State_t *p)
 {
-	Pend_t *p = pend_scratch();
+	uint8_t *b = (uint8_t *)p;
 
-	if (!p)
-		return;
-	p->magic = PEND_MAGIC;
+	for (unsigned i = 0; i < sizeof *p; i++)
+		b[i] = 0;
+	p->magic = STATE_MAGIC;
+	p->opt = OPT_DEFAULT;
+	p->region = R_AUTO;
+	for (unsigned g = 0; g < 2u; g++)
+		for (unsigned i = 0; i < APRS_GRP_LEN; i++)
+			p->grp[g][i] = ' ';
+}
+
+/* copy the app's live settings and inbox count into the scratch record and recompute its CRC */
+static void state_sync_to(State_t *p)
+{
+	p->opt = (uint8_t)(s_opt & OPT_MASK);
+	p->region = s_region;
+	p->freq = s_freq;
+	for (unsigned g = 0; g < 2u; g++)
+		for (unsigned i = 0; i < APRS_GRP_LEN; i++)
+			p->grp[g][i] = s_grp[g][i];
+	p->n = s_in_n <= APRS_BOX_N ? s_in_n : (uint8_t)APRS_BOX_N;
+	p->magic = STATE_MAGIC;
 	p->crc = 0;
-	p->n = s_in_n;
-	for (unsigned i = 0; i < INBOX_N; i++) {
-		if (i < s_in_n)
-			p->m[i] = s_in[i];
-		else {
-			static const Msg_t Z = { { 0 }, { 0 }, { 0 }, 0, false };
-			p->m[i] = Z;
+	p->crc = state_hash(p);
+}
+
+/* configured group name (trailing spaces trimmed) for slot 1/2, for inbox labels */
+static void group_label(char *out, unsigned slot)
+{
+	const char *g = s_grp[(slot ? slot - 1u : 0u) & 1u];
+	unsigned n = APRS_GRP_LEN;
+
+	while (n && g[n - 1u] == ' ')
+		n--;
+	for (unsigned i = 0; i < n; i++)
+		out[i] = g[i];
+	out[n] = 0;
+}
+
+static void state_load(void)
+{
+	State_t *p;
+	const StorageFeature_t *st;
+	bool from_scratch, migrated = false;
+
+	if (!s_scratch) {
+		uint32_t len = 0;
+		uint8_t *m = SCRATCH_Get(&len);
+
+		if (m && len >= STATE_SCRATCH_OFF + sizeof(State_t)) {
+			s_scratch = m;
+			s_in = ((State_t *)(void *)(m + STATE_SCRATCH_OFF))->m;
 		}
 	}
-	p->crc = pend_hash(p);
-}
-
-static void pend_touch(void)
-{
-	pend_write_scratch();
-	if (!s_vmode)
-		s_pend_dirty = true;
-}
-
-static void pend_restore(void)
-{
-	Pend_t *p = pend_scratch();
-	const StorageFeature_t *st = store();
-	bool from_scratch = false;
-
+	p = state();
 	if (!p)
 		return;
-	if (pend_ok(p))
-		from_scratch = true;
-	else {
-		if (!st || st->load(PEND_KEY, p, sizeof *p) != sizeof *p || !pend_ok(p))
-			return;
+	if (!s_in)
+		s_in = p->m;
+	from_scratch = state_valid(p);
+	st = store();
+	if (!from_scratch && !(st && st->load(STATE_KEY, p, sizeof *p) == sizeof *p && state_valid(p))) {
+		uint32_t freq = 0;
+		uint8_t region = R_AUTO, opt = OPT_DEFAULT;
+
+		if (st) {                       /* one old key may still be the newest record: migrate it */
+			uint8_t v8;
+			if (st->load(OPT_KEY, &v8, sizeof v8) == sizeof v8) {
+				opt = (uint8_t)((v8 & 0x1Fu) | OPT_BLN | OPT_ANN);
+				migrated = true;
+			}
+			if (st->load(FREQ_KEY, &freq, sizeof freq) == sizeof freq)
+				migrated = true;
+			if (st->load(REGION_KEY, &v8, sizeof v8) == sizeof v8 && (v8 < R_N || v8 == 0xFFu)) {
+				region = v8;
+				migrated = true;
+			} else
+				region = region_from_freq(freq);
+		}
+		state_zero(p);
+		s_opt = (uint8_t)(opt & OPT_MASK);
+		s_freq = freq;
+		s_region = region;
+		s_in_n = 0;
+		for (unsigned g = 0; g < 2u; g++)
+			for (unsigned i = 0; i < APRS_GRP_LEN; i++)
+				s_grp[g][i] = ' ';
+		state_sync_to(p);
+		if (migrated)
+			s_state_dirty = 1;
 	}
-	s_in_n = p->n;
-	for (unsigned i = 0; i < s_in_n; i++) {
-		s_in[i] = p->m[i];
-		if (s_in[i].t > gAppsUptimeMs)
-			s_in[i].t = gAppsUptimeMs;
+	s_opt = (uint8_t)(p->opt & OPT_MASK);
+	s_freq = p->freq;
+	s_region = p->region;
+	for (unsigned g = 0; g < 2u; g++)
+		for (unsigned i = 0; i < APRS_GRP_LEN; i++)
+			s_grp[g][i] = (p->grp[g][i] >= 'A' && p->grp[g][i] <= 'Z') ||
+			              (p->grp[g][i] >= '0' && p->grp[g][i] <= '9') ||
+			              p->grp[g][i] == '-' ? p->grp[g][i] : ' ';
+	s_in_n = p->n <= APRS_BOX_N ? p->n : (uint8_t)APRS_BOX_N;
+	{
+		unsigned w = 0;
+		bool changed = false;
+
+		for (unsigned i = 0; i < s_in_n; i++) {
+			p->m[i].from[9] = 0;
+			p->m[i].kind[6] = 0;
+			p->m[i].text[67] = 0;
+			p->m[i].seq[5] = 0;
+			if (p->m[i].t > gAppsUptimeMs)
+				p->m[i].t = gAppsUptimeMs;
+			if (p->m[i].kind[0] == 'G' && p->m[i].kind[1] == 'R' && p->m[i].kind[2] == 'P')
+				continue;                /* 1.29 non-standard bare group messages: drop on upgrade */
+			if (p->m[i].flags & (MF_GRP1 | MF_GRP2)) {
+				unsigned slot = (p->m[i].flags & MF_GRP1) ? 1u : 2u;
+				char lab[8];
+
+				group_label(lab, slot);
+				if (lab[0]) {
+					bool diff = false;
+					unsigned k = 0;
+
+					for (; k < 6u && lab[k]; k++) {
+						if (p->m[i].kind[k] != lab[k])
+							diff = true;
+						p->m[i].kind[k] = lab[k];
+					}
+					for (; k < 7u; k++) {
+						if (p->m[i].kind[k])
+							diff = true;
+						p->m[i].kind[k] = 0;
+					}
+					if (diff)
+						changed = true;
+				}
+			} else if (p->m[i].kind[0] == 'G' && p->m[i].kind[1] == 'B' &&
+			           p->m[i].kind[2] == 'L' && p->m[i].kind[3] == 'N') {
+				for (unsigned k = 0; k < 7u; k++)
+					p->m[i].kind[k] = 0;
+				changed = true;
+			}
+			if (w != i)
+				p->m[w] = p->m[i];
+			w++;
+		}
+		if (w != s_in_n || changed) {
+			s_in_n = (uint8_t)w;
+			p->n = s_in_n;
+			p->magic = STATE_MAGIC;
+			p->crc = 0;
+			p->crc = state_hash(p);
+			s_state_dirty = 1;
+		}
 	}
-	if (from_scratch && st)
-		s_pend_dirty = true;            /* background inbox is newer than storage: save it now in foreground */
+	if (from_scratch)
+		s_state_dirty = 1;              /* background inbox may be newer than storage: save it in foreground */
 }
 
-static void pend_flush(void)
+static void state_touch(void)
 {
-	const StorageFeature_t *st;
-	Pend_t *p;
+	State_t *p = state();
 
-	if (s_vmode || !s_pend_dirty)
+	if (!p || !s_in)
 		return;
-	p = pend_scratch();
+	if (s_vmode)                       /* background hand-over needs a valid checksum in scratch right away */
+		state_sync_to(p);
+	s_state_dirty = 1;                 /* foreground: CRC is done once in state_flush() */
+}
+
+static void state_flush(void)
+{
+	State_t *p;
+	const StorageFeature_t *st;
+
+	if (s_vmode || !s_state_dirty)
+		return;
+	p = state();
+	if (!p || !s_in)
+		return;
+	state_sync_to(p);
 	st = store();
-	if (p && st && st->save(PEND_KEY, p, sizeof *p) == sizeof *p)
-		s_pend_dirty = false;
+	if (st && st->save(STATE_KEY, p, sizeof *p) == sizeof *p)
+		s_state_dirty = 0;
 }
 
 static bool miles(void)
@@ -666,14 +815,36 @@ static void gps_link_off(void)
 	gps_clear();
 }
 
-/* The radio is busy: transmitting, a carrier is open, or flags were just decoded. The BLE controller draws bursts
- * that disturb the receiver and the transmitted audio, so the link is off for as long as this is true and for
- * BLE_GUARD_MS after the last activity. */
+/* Flags repeated every ~6.7 ms at 1200 baud (several in consecutive ticks) are a real preamble or frame; one
+ * isolated flag pair from channel noise is not a reception. Only the confirmed burst holds the BLE link off and
+ * the screen redraw, so channel noise does not toggle the BLE controller (slow start/stop) or freeze the UI. */
+static bool flag_busy(uint32_t now)
+{
+	if (!s_os || !s_flagms)
+		return false;
+	if (s_flagms != s_flag_prev) {
+		s_flag_prev = s_flagms;
+		if (s_flag_seen_ms && (uint32_t)(now - s_flag_seen_ms) <= 150u) {
+			if (s_flag_hits < 4u)
+				s_flag_hits++;
+		} else {
+			s_flag_hits = 1;
+		}
+		s_flag_seen_ms = now;
+		if (s_flag_hits >= 4u)
+			s_flag_burst_ms = now;
+	}
+	return s_flag_burst_ms && (uint32_t)(now - s_flag_burst_ms) < 1500u;
+}
+
+/* The radio is busy: transmitting, a carrier is open, or a real frame/preamble was just decoded. The BLE controller
+ * draws bursts that disturb the receiver and the transmitted audio, so the link is off for as long as this is true
+ * and for BLE_GUARD_MS after the last activity. */
 static bool radio_busy(void)
 {
 	if (RADIO_State() == RADIO_TX || RADIO_Carrier())
 		return true;
-	return s_os && s_flagms && SYSTEM_Ms() - s_flagms < 1500u;
+	return flag_busy(SYSTEM_Ms());
 }
 
 static void ble_busy_mark(void)
@@ -785,9 +956,117 @@ static char *age_text(char *o, uint32_t ms)
 }
 
 /* ------------------------------------------------------------------ drawing */
+/* Fast one-line text: one ST7735S window for the whole line instead of one window and End per
+ * character (as UI_PrintString does). Glyphs are the firmware's 5x7 ASCII table, kept const in
+ * flash (320 bytes) so the app's RAM does not grow. Lowercase folds to uppercase as the UI does. */
+static const uint8_t APRS_FONT5X7[64][5] = {
+	{ 0x00, 0x00, 0x00, 0x00, 0x00 },
+	{ 0x00, 0x00, 0x5F, 0x00, 0x00 },
+	{ 0x00, 0x07, 0x00, 0x07, 0x00 },
+	{ 0x14, 0x7F, 0x14, 0x7F, 0x14 },
+	{ 0x24, 0x2A, 0x7F, 0x2A, 0x12 },
+	{ 0x23, 0x13, 0x08, 0x64, 0x62 },
+	{ 0x36, 0x49, 0x55, 0x22, 0x50 },
+	{ 0x00, 0x05, 0x03, 0x00, 0x00 },
+	{ 0x00, 0x1C, 0x22, 0x41, 0x00 },
+	{ 0x00, 0x41, 0x22, 0x1C, 0x00 },
+	{ 0x14, 0x08, 0x3E, 0x08, 0x14 },
+	{ 0x08, 0x08, 0x3E, 0x08, 0x08 },
+	{ 0x00, 0x50, 0x30, 0x00, 0x00 },
+	{ 0x08, 0x08, 0x08, 0x08, 0x08 },
+	{ 0x00, 0x60, 0x60, 0x00, 0x00 },
+	{ 0x20, 0x10, 0x08, 0x04, 0x02 },
+	{ 0x3E, 0x51, 0x49, 0x45, 0x3E },
+	{ 0x00, 0x42, 0x7F, 0x40, 0x00 },
+	{ 0x42, 0x61, 0x51, 0x49, 0x46 },
+	{ 0x21, 0x41, 0x45, 0x4B, 0x31 },
+	{ 0x18, 0x14, 0x12, 0x7F, 0x10 },
+	{ 0x27, 0x45, 0x45, 0x45, 0x39 },
+	{ 0x3C, 0x4A, 0x49, 0x49, 0x30 },
+	{ 0x01, 0x71, 0x09, 0x05, 0x03 },
+	{ 0x36, 0x49, 0x49, 0x49, 0x36 },
+	{ 0x06, 0x49, 0x49, 0x29, 0x1E },
+	{ 0x00, 0x36, 0x36, 0x00, 0x00 },
+	{ 0x00, 0x56, 0x36, 0x00, 0x00 },
+	{ 0x08, 0x14, 0x22, 0x41, 0x00 },
+	{ 0x14, 0x14, 0x14, 0x14, 0x14 },
+	{ 0x00, 0x41, 0x22, 0x14, 0x08 },
+	{ 0x02, 0x01, 0x51, 0x09, 0x06 },
+	{ 0x32, 0x49, 0x79, 0x41, 0x3E },
+	{ 0x7E, 0x11, 0x11, 0x11, 0x7E },
+	{ 0x7F, 0x49, 0x49, 0x49, 0x36 },
+	{ 0x3E, 0x41, 0x41, 0x41, 0x22 },
+	{ 0x7F, 0x41, 0x41, 0x22, 0x1C },
+	{ 0x7F, 0x49, 0x49, 0x49, 0x41 },
+	{ 0x7F, 0x09, 0x09, 0x09, 0x01 },
+	{ 0x3E, 0x41, 0x49, 0x49, 0x7A },
+	{ 0x7F, 0x08, 0x08, 0x08, 0x7F },
+	{ 0x00, 0x41, 0x7F, 0x41, 0x00 },
+	{ 0x20, 0x40, 0x41, 0x3F, 0x01 },
+	{ 0x7F, 0x08, 0x14, 0x22, 0x41 },
+	{ 0x7F, 0x40, 0x40, 0x40, 0x40 },
+	{ 0x7F, 0x02, 0x0C, 0x02, 0x7F },
+	{ 0x7F, 0x04, 0x08, 0x10, 0x7F },
+	{ 0x3E, 0x41, 0x41, 0x41, 0x3E },
+	{ 0x7F, 0x09, 0x09, 0x09, 0x06 },
+	{ 0x3E, 0x41, 0x51, 0x21, 0x5E },
+	{ 0x7F, 0x09, 0x19, 0x29, 0x46 },
+	{ 0x46, 0x49, 0x49, 0x49, 0x31 },
+	{ 0x01, 0x01, 0x7F, 0x01, 0x01 },
+	{ 0x3F, 0x40, 0x40, 0x40, 0x3F },
+	{ 0x1F, 0x20, 0x40, 0x20, 0x1F },
+	{ 0x3F, 0x40, 0x38, 0x40, 0x3F },
+	{ 0x63, 0x14, 0x08, 0x14, 0x63 },
+	{ 0x07, 0x08, 0x70, 0x08, 0x07 },
+	{ 0x61, 0x51, 0x49, 0x45, 0x43 },
+	{ 0x00, 0x7F, 0x41, 0x41, 0x00 },
+	{ 0x02, 0x04, 0x08, 0x10, 0x20 },
+	{ 0x00, 0x41, 0x41, 0x7F, 0x00 },
+	{ 0x04, 0x02, 0x01, 0x02, 0x04 },
+	{ 0x40, 0x40, 0x40, 0x40, 0x40 },
+};
+
+static const uint8_t *s_font = (const uint8_t *)APRS_FONT5X7;
+
+static void font_use_ram(void)
+{
+	if (!s_scratch)
+		return;
+	uint8_t *dst = s_scratch + FONT_SCRATCH_OFF;
+	const uint8_t *src = (const uint8_t *)APRS_FONT5X7;
+
+	for (unsigned i = 0; i < sizeof APRS_FONT5X7; i++)
+		dst[i] = src[i];
+	s_font = dst;
+}
+
+static void text_line(uint8_t x, uint8_t y, const char *s, uint8_t cols, uint16_t fg, uint16_t bg)
+{
+	char p[21];
+	uint8_t w = (uint8_t)(cols * 6u);
+
+	for (uint8_t i = 0; i < cols; i++) {
+		char ch = s && *s ? *s++ : ' ';
+		p[i] = ch;
+	}
+	ST7735S_SetWindow(x, y, w, 8u);
+	for (uint8_t row = 0; row < 8u; row++) {
+		for (uint8_t col = 0; col < w; col++) {
+			uint8_t ci = (uint8_t)(col / 6u), cc = (uint8_t)(col % 6u);
+			char ch = p[ci];
+			if (ch >= 'a' && ch <= 'z')
+				ch = (char)(ch - 32);
+			if (ch < ' ' || ch > '_')
+				ch = '?';
+			ST7735S_PushPixel((cc < 5u && row < 7u && (s_font[((uint8_t)ch - ' ') * 5u + cc] >> row) & 1u) ? fg : bg);
+		}
+	}
+	ST7735S_End();
+}
+
 static void line(uint8_t y, const char *t, uint16_t fg)
 {
-	UI_PrintPadded(t, 2, y, fg, COLOR_BG, 21);
+	text_line(2, y, t, 21u, fg, COLOR_BG);
 }
 
 static void bottom(const char *hint)
@@ -810,17 +1089,21 @@ static void title(void)
  * The row UP/DOWN are on is filled. */
 #define LIST_Y(r)   ((uint8_t)(30u + 12u * (r)))
 
-static void draw_list(void)
+static void draw_list_step(unsigned step)
 {
 	char b[24], *o;
 
-	if (!s_n)
-		put(b, "LISTENING");
-	else
-		put(APPS_PutInt(b, s_n), s_n == 1u ? " STATION" : " STATIONS");
-	UI_PrintPadded(b, 4, 16, COLOR_RX, COLOR_BG, 20);
-	ST7735S_FillRect(0, 27, LCD_WIDTH, 1, COLOR_FAINT);
-	for (unsigned r = 0; r < HEARD_N; r++) {
+	if (step == 0) {                       /* header count and separator */
+		if (!s_n)
+			put(b, "LISTENING");
+		else
+			put(APPS_PutInt(b, s_n), s_n == 1u ? " STATION" : " STATIONS");
+		text_line(4, 16, b, 20u, COLOR_RX, COLOR_BG);
+		ST7735S_FillRect(0, 27, LCD_WIDTH, 1, COLOR_FAINT);
+		return;
+	}
+	if (step <= HEARD_N) {                 /* one station row per tick */
+		unsigned r = step - 1u;
 		bool on = r < s_n && r == s_sel;
 		uint16_t bg = on ? COLOR_ACCENT : COLOR_BG;
 		const Heard_t *e = &s_heard[r];
@@ -848,82 +1131,117 @@ static void draw_list(void)
 		}
 		ST7735S_FillRect(0, LIST_Y(r), LCD_WIDTH, 2, bg);
 		ST7735S_FillRect(0, (uint8_t)(LIST_Y(r) + 2u), 2, 9, bg);
-		UI_PrintPadded(b, 2, (uint8_t)(LIST_Y(r) + 2u),
-		               on ? COLOR_TEXT : r < s_n && for_me(&e->h) ? COLOR_WARN : COLOR_TEXT, bg, 21);
+		text_line(2, (uint8_t)(LIST_Y(r) + 2u), b, 21u,
+		          on ? COLOR_TEXT : r < s_n && for_me(&e->h) ? COLOR_WARN : COLOR_TEXT, bg);
 		ST7735S_FillRect(0, (uint8_t)(LIST_Y(r) + 9u), LCD_WIDTH, 2, bg);
+		return;
 	}
-	o = put(b, "Callsign: ");
-	if (s_c.call[0])
-		(void)APRS_CallText(o, &s_c);
-	else
-		put(o, "NOT SET");
-	line(106, b, COLOR_WARN);
-	if (s_say_ms)
-		bottom("");                 /* the message said by the app, over the position line for a moment */
-	else if (unread()) {
-		put(APPS_PutInt(put(b, "2: "), (int)unread()), " NEW MESSAGE");
-		bottom(b);
-	} else if (s_gps_ok) {       /* our BLE position and its age, next to each other */
-		char l[12], *le = APRS_LonText(l, s_gps_lon), *ls = l;
+	if (step == HEARD_N + 1u) {            /* Callsign line */
+		o = put(b, "Callsign: ");
+		if (s_c.call[0])
+			(void)APRS_CallText(o, &s_c);
+		else
+			put(o, "NOT SET");
+		line(106, b, COLOR_WARN);
+		return;
+	}
+	if (step == HEARD_N + 2u) {            /* bottom line: say/unread/GPS position */
+		if (s_say_ms)
+			bottom("");
+		else if (unread()) {
+			put(APPS_PutInt(put(b, "2: "), (int)unread()), " NEW MESSAGE");
+			bottom(b);
+		} else if (s_gps_ok) {
+			char l[12], *le = APRS_LonText(l, s_gps_lon), *ls = l;
 
-		o = APRS_LatText(b, s_gps_lat);
-		*o++ = '/';
-		if (*ls == '0')          /* DDDMM.mmW at 100 and up: the leading zero of DDD stays off */
-			ls++;
-		o = put(o, ls);
-		if (le - ls <= 8)
-			*o++ = ' ';
-		age_text(o, gAppsUptimeMs - s_gps_ms);
-		line(118, b, COLOR_INFO);
-	} else
-		line(118, "", COLOR_DIM);
+			o = APRS_LatText(b, s_gps_lat);
+			*o++ = '/';
+			if (*ls == '0')
+				ls++;
+			o = put(o, ls);
+			if (le - ls <= 8)
+				*o++ = ' ';
+			age_text(o, gAppsUptimeMs - s_gps_ms);
+			line(118, b, COLOR_INFO);
+		} else
+			line(118, "", COLOR_DIM);
+	}
 }
 
-static void text_rows(const char *t, unsigned r, uint16_t fg);
+static bool draw_list_done(unsigned step) { return step >= HEARD_N + 2u; }
 
-static void draw_detail(void)
+/* one 21-character line of a wrapped text */
+static void text_line_at(const char *t, unsigned n, char *b)
+{
+	for (unsigned i = 0; i < n * 21u && *t; i++)
+		t++;
+	unsigned k = 0;
+	while (*t && k < 21u)
+		b[k++] = *t++;
+	b[k] = 0;
+}
+
+static void draw_detail_step(unsigned step)
 {
 	const Heard_t *e = &s_heard[s_sel];
 	char b[24], *o;
 	const char *t = e->h.text;
 
-	o = put(b, e->h.from);
-	*o++ = ' ';
-	o = age_text(o, gAppsUptimeMs - e->t);
-	o = put(o, " AGO");
-	if (e->count > 1u) {
-		o = put(o, " X");
-		APPS_PutInt(o, e->count);
-	}
-	line(15, b, COLOR_TEXT);
-	o = put(b, e->h.kind);
-	if (e->h.sym) {
-		char ov;
-		const char *nm = APRS_SymbolName(e->h.sym_table, e->h.sym, &ov);
-		o = put(o, " ICON ");
-		if (nm && *nm) {
-			for (; *nm && (unsigned)(o - b) + (ov ? 2u : 0u) < 21u; nm++)
-				*o++ = *nm;
-			if (ov && (unsigned)(o - b) + 2u <= 21u) {
-				*o++ = ' ';
-				*o++ = ov;
-			}
-			*o = 0;
-		} else {
-			*o++ = e->h.sym_table;
-			*o++ = e->h.sym;
-			*o = 0;
+	if (step == 0) {                       /* from, age, repeat count */
+		o = put(b, e->h.from);
+		*o++ = ' ';
+		o = age_text(o, gAppsUptimeMs - e->t);
+		o = put(o, " AGO");
+		if (e->count > 1u) {
+			o = put(o, " X");
+			APPS_PutInt(o, e->count);
 		}
+		line(15, b, COLOR_TEXT);
+		return;
 	}
-	line(ROW_Y(0), b, COLOR_INFO);
-	if (e->h.has_pos) {
-		o = put(b, "LAT ");
-		APRS_LatText(o, e->h.lat);
-		line(ROW_Y(1), b, COLOR_TEXT);
-		o = put(b, "LON ");
-		APRS_LonText(o, e->h.lon);
-		line(ROW_Y(2), b, COLOR_TEXT);
-		if (have_pos()) {
+	if (step == 1) {                       /* kind and symbol name */
+		o = put(b, e->h.kind);
+		if (e->h.sym) {
+			char ov;
+			const char *nm = APRS_SymbolName(e->h.sym_table, e->h.sym, &ov);
+			o = put(o, " ICON ");
+			if (nm && *nm) {
+				for (; *nm && (unsigned)(o - b) + (ov ? 2u : 0u) < 21u; nm++)
+					*o++ = *nm;
+				if (ov && (unsigned)(o - b) + 2u <= 21u) {
+					*o++ = ' ';
+					*o++ = ov;
+				}
+				*o = 0;
+			} else {
+				*o++ = e->h.sym_table;
+				*o++ = e->h.sym;
+				*o = 0;
+			}
+		}
+		line(ROW_Y(0), b, COLOR_INFO);
+		return;
+	}
+	if (step == 2) {
+		if (e->h.has_pos) {
+			o = put(b, "LAT ");
+			APRS_LatText(o, e->h.lat);
+			line(ROW_Y(1), b, COLOR_TEXT);
+		} else
+			line(ROW_Y(1), "", COLOR_TEXT);
+		return;
+	}
+	if (step == 3) {
+		if (e->h.has_pos) {
+			o = put(b, "LON ");
+			APRS_LonText(o, e->h.lon);
+			line(ROW_Y(2), b, COLOR_TEXT);
+		} else
+			line(ROW_Y(2), "", COLOR_TEXT);
+		return;
+	}
+	if (step == 4) {
+		if (e->h.has_pos && have_pos()) {
 			uint16_t brg;
 			uint32_t d = APRS_Distance(my_lat(), my_lon(), e->h.lat, e->h.lon, miles(), &brg);
 			o = dist_text(b, d);
@@ -932,87 +1250,201 @@ static void draw_detail(void)
 			line(ROW_Y(3), b, COLOR_TEXT);
 		} else
 			line(ROW_Y(3), "", COLOR_TEXT);
-	} else
-		for (unsigned r = 1; r < 4; r++)
-			line(ROW_Y(r), "", COLOR_TEXT);
-	text_rows(t, 4, COLOR_DIM);
-	bottom("EXIT BACK  2 MESSAGE");
-}
-
-/* text over lines from row r on; the rest of them to row 7 blank */
-static void text_rows(const char *t, unsigned r, uint16_t fg)
-{
-	char b[24];
-
-	for (; r < 8u; r++) {
-		unsigned k = 0;
-		while (*t && k < 21u)
-			b[k++] = *t++;
-		b[k] = 0;
-		line(ROW_Y(r), b, fg);
+		return;
 	}
+	if (step >= 5u && step <= 8u) {
+		text_line_at(t, step - 5u, b);
+		line(ROW_Y(4u + step - 5u), b, COLOR_DIM);
+		return;
+	}
+	if (step == 9u)
+		bottom("EXIT BACK  2 MESSAGE");
 }
 
-static void draw_msg(void)
+static bool draw_detail_step_done(unsigned step) { return step >= 9u; }
+
+static bool msg_is_msg(const Msg_t *m)
+{
+	return m->kind[0] == 'M' && m->kind[1] == 'S' && m->kind[2] == 'G' &&
+	       m->kind[3] == ' ' && m->kind[4] == 'M';
+}
+
+/* "BLN3" / "ANNQ" / "BRIG1" group name / "EMERG" for the header and list */
+static char *msg_kind_text(const Msg_t *m, char *o)
+{
+	o = put(o, m->kind);
+	if (!(m->flags & (MF_GRP1 | MF_GRP2)) &&
+	    ((m->kind[0] == 'B' && m->kind[1] == 'L') ||
+	     (m->kind[0] == 'A' && m->kind[1] == 'N'))) {
+		if (m->seq[0])
+			*o++ = m->seq[0];
+		*o = 0;
+	}
+	return o;
+}
+
+static void msg_top_update(void)
+{
+	if (s_mrow >= 3u && s_mrow - 3u < s_in_n) {
+		unsigned sel = s_mrow - 3u;
+		if (sel < s_msg_top)
+			s_msg_top = (uint8_t)sel;
+		else if (sel >= (unsigned)s_msg_top + 4u)
+			s_msg_top = (uint8_t)(sel - 3u);
+	}
+	if (s_mrow < 3u || !s_in_n)
+		s_msg_top = 0;
+}
+
+static void draw_msg_inbox_row(unsigned i)
+{
+	char b[24], *o;
+	unsigned idx = (unsigned)s_msg_top + i;
+
+	b[0] = 0;
+	if (s_in && idx < s_in_n) {
+		const Msg_t *m = &s_in[idx];
+		const char *t = m->text;
+
+		o = put(b, m->from);
+		if (!msg_is_msg(m)) {
+			if ((unsigned)(o - b) < 20u) {
+				*o++ = ' ';
+				*o = 0;
+				o = msg_kind_text(m, o);
+			}
+		}
+		if ((unsigned)(o - b) < 20u) {
+			*o++ = ' ';
+			*o = 0;
+		}
+		while (*t && (unsigned)(o - b) < 21u)
+			*o++ = *t++;
+		*o = 0;
+	}
+	line(ROW_Y(4u + i), b,
+	     s_mrow == 3u + idx && idx < s_in_n ? COLOR_ACCENT :
+	     idx < s_in_n && s_in && !s_in[idx].read ? COLOR_WARN : COLOR_TEXT);
+}
+
+static void draw_msg_step(unsigned step)
 {
 	static const char *const STATE[5] = { "", "SENT, NO ANSWER YET", "IT WAS RECEIVED", "IT WAS REFUSED", "DELIVERY FAILED" };
 	char b[24], *o;
 
-	line(15, STATE[s_m_acked], s_m_acked == 2u ? COLOR_INFO : s_m_acked == 4u ? COLOR_WARN : COLOR_DIM);
-	o = put(b, "TO   ");
-	if (s_view == V_TYPE && s_mrow == 0)
-		TEXT_Line(&s_te, o, 12);
-	else
-		put(o, s_to[0] ? s_to : "-");
-	line(ROW_Y(0), b, s_mrow == 0 ? (s_view == V_TYPE ? COLOR_WARN : COLOR_ACCENT) : COLOR_TEXT);
-	o = put(b, "TEXT ");
-	if (s_view == V_TYPE && s_mrow == 1)
-		TEXT_Line(&s_te, o, 16);
-	else {
-		unsigned n = 0;
-		while (s_text[n])
-			n++;
-		put(o, n ? s_text + (n > 16u ? n - 16u : 0u) : "-");
+	if (step == 0) {
+		msg_top_update();
+		line(15, STATE[s_m_acked], s_m_acked == 2u ? COLOR_INFO : s_m_acked == 4u ? COLOR_WARN : COLOR_DIM);
+		return;
 	}
-	line(ROW_Y(1), b, s_mrow == 1 ? (s_view == V_TYPE ? COLOR_WARN : COLOR_ACCENT) : COLOR_TEXT);
-	line(ROW_Y(2), "SEND", s_mrow == 2 ? COLOR_ACCENT : COLOR_TEXT);
-	line(ROW_Y(3), s_in_n ? "RECEIVED" : "NOTHING RECEIVED", COLOR_DIM);
-	for (unsigned i = 0; i < 4u; i++) {
-		b[0] = 0;
-		if (i < s_in_n) {
-			unsigned k;
-			const char *t = s_in[i].text;
-			o = put(b, s_in[i].from);
-			*o++ = ' ';
-			for (k = (unsigned)(o - b); k < 21u && *t; k++)
-				b[k] = *t++;
-			b[k] = 0;
+	if (step == 1) {
+		o = put(b, "TO   ");
+		if (s_view == V_TYPE && s_mrow == 0)
+			TEXT_Line(&s_te, o, 12);
+		else
+			put(o, s_to[0] ? s_to : "-");
+		line(ROW_Y(0), b, s_mrow == 0 ? (s_view == V_TYPE ? COLOR_WARN : COLOR_ACCENT) : COLOR_TEXT);
+		return;
+	}
+	if (step == 2) {
+		o = put(b, "TEXT ");
+		if (s_view == V_TYPE && s_mrow == 1)
+			TEXT_Line(&s_te, o, 16);
+		else {
+			unsigned n = 0;
+			while (s_text[n])
+				n++;
+			put(o, n ? s_text + (n > 16u ? n - 16u : 0u) : "-");
 		}
-		line(ROW_Y(4u + i), b, s_mrow == 3u + i && i < s_in_n ? COLOR_ACCENT : i < s_in_n && !s_in[i].read ? COLOR_WARN : COLOR_TEXT);
+		line(ROW_Y(1), b, s_mrow == 1 ? (s_view == V_TYPE ? COLOR_WARN : COLOR_ACCENT) : COLOR_TEXT);
+		return;
 	}
-	if (s_view == V_TYPE) {
-		o = put(b, TEXT_ModeName(&s_te));
-		put(o, " F  * DEL  MENU OK");
-		bottom(b);
-	} else
-		bottom(s_mrow == 2 ? "MENU SEND  EXIT BACK" : s_mrow > 2 ? "MENU READ  EXIT BACK" : "MENU EDIT  EXIT BACK");
+	if (step == 3) {
+		line(ROW_Y(2), "SEND", s_mrow == 2 ? COLOR_ACCENT : COLOR_TEXT);
+		return;
+	}
+	if (step == 4) {
+		line(ROW_Y(3), s_in_n ? "RECEIVED" : "NOTHING RECEIVED", COLOR_DIM);
+		return;
+	}
+	if (step >= 5u && step <= 8u) {
+		draw_msg_inbox_row(step - 5u);
+		return;
+	}
+	if (step == 9u) {
+		if (s_view == V_TYPE) {
+			o = put(b, TEXT_ModeName(&s_te));
+			put(o, " F  * DEL  MENU OK");
+			bottom(b);
+		} else
+			bottom(s_mrow == 2 ? "MENU SEND  EXIT BACK" : s_mrow > 2 ? "MENU READ * DEL EXIT" : "MENU EDIT  EXIT BACK");
+	}
 }
 
-static void draw_read(void)
+static bool draw_msg_step_done(unsigned step) { return step >= 9u; }
+
+static void draw_read_step(unsigned step)
 {
-	const Msg_t *m = &s_in[s_read];
-	char b[24], *o = put(b, m->from);
+	const Msg_t *m = s_in && s_read < s_in_n ? &s_in[s_read] : 0;
+	char b[24], *o;
 
-	*o++ = ' ';
-	put(age_text(o, gAppsUptimeMs - m->t), " AGO");
-	line(15, b, COLOR_INFO);
-	line(ROW_Y(0), "", COLOR_TEXT);
-	text_rows(m->text, 1, COLOR_TEXT);
-	bottom("MENU ANSWER EXIT BACK");
+	if (!m) {
+		if (step == 0)
+			bottom("EXIT BACK");
+		return;
+	}
+	if (step == 0) {
+		o = put(b, m->from);
+		if (!msg_is_msg(m)) {
+			*o++ = ' ';
+			*o = 0;
+			o = msg_kind_text(m, o);
+		}
+		{
+			char age[10];
+			char *ae = age_text(age, gAppsUptimeMs - m->t);
+			put(ae, " AGO");
+			if ((unsigned)(o - b) + 1u + (unsigned)(ae - age) <= 21u) {
+				*o++ = ' ';
+				o = put(o, age);
+			} else
+				*o = 0;
+		}
+		line(15, b, COLOR_INFO);
+		return;
+	}
+	if (step == 1) {
+		line(ROW_Y(0), "", COLOR_TEXT);
+		return;
+	}
+	if (step >= 2u && step <= 8u) {
+		text_line_at(m->text, step - 2u, b);
+		line(ROW_Y(1u + step - 2u), b, COLOR_TEXT);
+		return;
+	}
+	if (step == 9u)
+		bottom(msg_is_msg(m) ? "MENU REPLY * DEL EXIT" : "EXIT BACK  * DEL");
 }
+
+static bool draw_read_step_done(unsigned step) { return step >= 9u; }
 
 static const char *const MODE_NAME[2] = { "1200/2200", "1200/2400" };
 static const char *const EVERY_NAME[4] = { "OFF", "10 MIN", "20 MIN", "30 MIN" };
+
+static void group_value(char *o, const char *g)
+{
+	unsigned n = APRS_GRP_LEN;
+
+	while (n && g[n - 1u] == ' ')
+		n--;
+	if (!n) {
+		put(o, "-----");
+		return;
+	}
+	for (unsigned i = 0; i < n; i++)
+		*o++ = g[i];
+	*o = 0;
+}
 
 static void set_value(char *o, unsigned row)
 {
@@ -1050,6 +1482,10 @@ static void set_value(char *o, unsigned row)
 		put(o, A[(s_opt & OPT_ALERT_MASK) >> OPT_ALERT_SHIFT]);
 		break;
 	}
+	case S_BLN:    put(o, (s_opt & OPT_BLN) ? "ON" : "OFF"); break;
+	case S_ANN:    put(o, (s_opt & OPT_ANN) ? "ON" : "OFF"); break;
+	case S_GBL1:   group_value(o, s_grp[0]); break;
+	case S_GBL2:   group_value(o, s_grp[1]); break;
 	default:       put(o, MODE_NAME[s_mode]); break;
 	}
 }
@@ -1057,14 +1493,16 @@ static void set_value(char *o, unsigned row)
 /* the row being typed: "41 42.8_ N" */
 static void edit_value(char *o, unsigned row)
 {
-	if (row == S_CALL) {
-		TEXT_Line(&s_te, o, 7);
-		while (*o)
-			o++;
-		*o++ = ' ';
-		for (const char *m = TEXT_ModeName(&s_te); *m; )
-			*o++ = *m++;
-		*o = 0;
+	if (row == S_CALL || row == S_GBL1 || row == S_GBL2) {
+		TEXT_Line(&s_te, o, row == S_CALL ? 7u : APRS_GRP_LEN);
+		if (row == S_CALL) {
+			while (*o)
+				o++;
+			*o++ = ' ';
+			for (const char *m = TEXT_ModeName(&s_te); *m; )
+				*o++ = *m++;
+			*o = 0;
+		}
 		return;
 	}
 	if (row == S_FREQ) {                 /* "144.3__" */
@@ -1094,84 +1532,156 @@ static void edit_value(char *o, unsigned row)
 }
 
 #define SET_ROWS 8u
-static void draw_set(void)
-{
-	static const char *const LABEL[S_N] = { "FREQ", "REGION", "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE",
-	                                        "BLE", "FORMAT", "SAVEPOS", "ALERT" };
-	static uint8_t top;
+static const char *const SET_LABEL[S_N] = { "FREQ", "REGION", "CALL", "SSID", "ICON", "LAT", "LON", "BEACON", "RX MODE",
+                                             "BLE", "FORMAT", "SAVEPOS", "ALERT", "BLN NOTIF", "ANN NOTIF",
+                                             "LISTEN GROUP 1:", "LISTEN GROUP 2:" };
+static uint8_t s_set_top;
 
-	title();                             /* the frequency in the title follows FREQ/REGION edits */
-	if (s_row < top)
-		top = s_row;
-	else if (s_row >= (unsigned)top + SET_ROWS)
-		top = (uint8_t)(s_row - SET_ROWS + 1u);
-	for (unsigned i = 0; i < SET_ROWS; i++) {
-		unsigned r = (unsigned)top + i;
+static void set_top_update(void)
+{
+	if (s_row < s_set_top)
+		s_set_top = s_row;
+	else if (s_row >= (unsigned)s_set_top + SET_ROWS)
+		s_set_top = (uint8_t)(s_row - SET_ROWS + 1u);
+}
+
+static void draw_set_step(unsigned step)
+{
+	if (step == 0 && !s_draw_full && s_title_dirty) {
+		title();                         /* only after a FREQ/REGION change, not on row scrolling */
+		s_title_dirty = false;
+	}
+	if (step == 0)
+		set_top_update();
+	if (step < SET_ROWS) {
+		unsigned r = (unsigned)s_set_top + step;
 		char b[24], *o;
 		uint16_t bg, fg;
-		uint8_t y = (uint8_t)(15u + 11u * i);
+		uint8_t y = (uint8_t)(15u + 11u * step);
 
 		if (r >= S_N)
-			break;
-		o = put(b, LABEL[r]);
+			return;
+		unsigned ll = 0;
+		while (SET_LABEL[r][ll])
+			ll++;
+		o = put(b, SET_LABEL[r]);
 		bg = r != s_row ? COLOR_BG : s_view == V_EDIT ? COLOR_WARN : COLOR_ACCENT;
 		fg = r == s_row && s_view == V_EDIT ? COLOR_BG : COLOR_TEXT;
-		o = pad(o, b, 8);
+		o = pad(o, b, ll >= 9u ? ll + 1u : 9u);
 		if (s_view == V_EDIT && r == s_row)
 			edit_value(o, r);
 		else
 			set_value(o, r);
 		ST7735S_FillRect(0, y, LCD_WIDTH, 11, bg);
-		UI_PrintString(b, 2, (uint8_t)(y + 2u), fg, bg, 1);
+		text_line(2, (uint8_t)(y + 2u), b, 21u, fg, bg);
+		return;
 	}
-	if (s_view != V_EDIT)
-		bottom("MENU PICK  EXIT DONE");
-	else if (s_row == S_CALL)
-		bottom("F 123/ABC * DEL MENU");
-	else if (s_row == S_FREQ || s_row == S_LAT || s_row == S_LON)
-		bottom("TYPE, THEN MENU");
-	else
-		bottom("UP/DN, THEN MENU");
+	if (step == SET_ROWS) {
+		if (s_view != V_EDIT)
+			bottom("MENU PICK  EXIT DONE");
+		else if (s_row == S_CALL || s_row == S_GBL1 || s_row == S_GBL2)
+			bottom("F 123/ABC * DEL MENU");
+		else if (s_row == S_FREQ || s_row == S_LAT || s_row == S_LON)
+			bottom("TYPE, THEN MENU");
+		else
+			bottom("UP/DN, THEN MENU");
+	}
 }
 
-static void draw_confirm(void)
+static bool draw_set_step_done(unsigned step) { return step >= SET_ROWS; }
+
+static void draw_confirm_step(unsigned step)
 {
-	ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
-	title();
-	if (s_confirm_alert == ALERT_EMERGENCY) {
-		line(15, "EMERGENCY BEACON", COLOR_WARN);
+	if (step == 0)
+		line(15, s_confirm_alert == ALERT_EMERGENCY ? "EMERGENCY BEACON" : "ALERT BEACON", COLOR_WARN);
+	else if (step == 1)
 		line(30, "SENDS LOCATION WITH", COLOR_TEXT);
-		line(42, "!EMERGENCY! COMMENT", COLOR_TEXT);
-		line(54, "AND EMERGENCY SYMBOL.", COLOR_TEXT);
-		line(70, "ONLY FOR REAL DANGER!", COLOR_WARN);
-	} else {
-		line(15, "ALERT BEACON", COLOR_WARN);
-		line(30, "SENDS LOCATION WITH", COLOR_TEXT);
-		line(42, "!ALERT! COMMENT.", COLOR_TEXT);
-		line(54, "OTHERS MAY SEE IT", COLOR_TEXT);
-		line(70, "AND RESPOND OR ALERT.", COLOR_TEXT);
-	}
-	line(118, "MENU SEND EXIT CANCEL", COLOR_DIM);
+	else if (step == 2)
+		line(42, s_confirm_alert == ALERT_EMERGENCY ? "!EMERGENCY! COMMENT" : "!ALERT! COMMENT.", COLOR_TEXT);
+	else if (step == 3)
+		line(54, s_confirm_alert == ALERT_EMERGENCY ? "AND EMERGENCY SYMBOL." : "OTHERS MAY SEE IT", COLOR_TEXT);
+	else if (step == 4)
+		line(70, s_confirm_alert == ALERT_EMERGENCY ? "ONLY FOR REAL DANGER!" : "AND RESPOND OR ALERT.", s_confirm_alert == ALERT_EMERGENCY ? COLOR_WARN : COLOR_TEXT);
+	else if (step == 5)
+		line(118, "MENU SEND EXIT CANCEL", COLOR_DIM);
 }
 
-static void draw(bool full)
+static bool draw_confirm_step_done(unsigned step) { return step >= 5u; }
+
+/* Cooperative screen drawing: one small piece per APRS tick (2 clear bands when a full clear is needed,
+ * then the title, then one row/line per tick), so the main loop keeps polling the keypad and debouncing keys. */
+#define DRAW_CLEAR_BANDS 2u
+
+static void draw_content_step(uint8_t view, unsigned step)
 {
-	if (full) {                           /* the screen it opens on (the menu) is still there: clear it */
-		ST7735S_FillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BG);
-		title();
+	switch (view) {
+	case V_LIST:    draw_list_step(step); break;
+	case V_DETAIL:  draw_detail_step(step); break;
+	case V_MSG:
+	case V_TYPE:    draw_msg_step(step); break;
+	case V_READ:    draw_read_step(step); break;
+	case V_CONFIRM: draw_confirm_step(step); break;
+	default:        draw_set_step(step); break;
 	}
-	if (s_view == V_LIST)
-		draw_list();
-	else if (s_view == V_DETAIL)
-		draw_detail();
-	else if (s_view == V_MSG || s_view == V_TYPE)
-		draw_msg();
-	else if (s_view == V_READ)
-		draw_read();
-	else if (s_view == V_CONFIRM)
-		draw_confirm();
-	else
-		draw_set();
+}
+
+static void redraw_steps(uint16_t mask)
+{
+	if (!mask)
+		return;
+	if (s_draw_active || s_drawn != s_view || s_step_mask) {
+		s_step_mask = 0;               /* a newer key arrived before the previous rows finished: full content redraw */
+		s_redraw = true;
+		return;
+	}
+	if (s_step_view != s_view)
+		s_step_mask = 0;
+	s_step_view = s_view;
+	s_step_mask |= mask;
+	s_redraw = false;
+}
+
+static bool draw_content_done(uint8_t view, unsigned step)
+{
+	switch (view) {
+	case V_LIST:    return draw_list_done(step);
+	case V_DETAIL:  return draw_detail_step_done(step);
+	case V_MSG:
+	case V_TYPE:    return draw_msg_step_done(step);
+	case V_READ:    return draw_read_step_done(step);
+	case V_CONFIRM: return draw_confirm_step_done(step);
+	default:        return draw_set_step_done(step);
+	}
+}
+
+static bool draw_step(void)
+{
+	if (s_draw_full) {
+		if (s_draw_step < DRAW_CLEAR_BANDS) {
+			uint8_t rows = (uint8_t)(LCD_HEIGHT / DRAW_CLEAR_BANDS);
+			ST7735S_FillRect(0, (uint8_t)(s_draw_step * rows), LCD_WIDTH, rows, COLOR_BG);
+			s_draw_step++;
+			return false;
+		}
+		if (s_draw_step == DRAW_CLEAR_BANDS) {
+			title();
+			s_draw_step++;
+			return false;
+		}
+	}
+	{
+		unsigned n = 0;
+		bool done = false;
+
+		do {
+			unsigned step = (unsigned)s_draw_step - (s_draw_full ? DRAW_CLEAR_BANDS + 1u : 0u);
+			draw_content_step(s_draw_view, step);
+			done = draw_content_done(s_draw_view, step);
+			s_draw_step++;
+			n++;
+		} while (!done && n < 3u);
+		return done;
+	}
 }
 
 /* ------------------------------------------------------------------ sending */
@@ -1462,14 +1972,150 @@ static void type_key(KEY_Code_t k)
 
 static void read_message(uint8_t i)
 {
+	if (!s_in || i >= s_in_n)
+		return;
 	s_read = i;
 	s_in[i].read = true;
 	s_view = V_READ;
-	pend_touch();
+	state_touch();
 }
 
-/* a message or an answer to us */
-static void message(const AprsHeard_t *h)
+static void inbox_delete(unsigned idx)
+{
+	if (!s_in || idx >= s_in_n)
+		return;
+	for (unsigned i = idx; i + 1u < s_in_n; i++)
+		s_in[i] = s_in[i + 1u];
+	s_in_n--;
+	if (s_read >= s_in_n)
+		s_read = s_in_n ? (uint8_t)(s_in_n - 1u) : 0;
+	if (s_mrow >= 3u) {
+		unsigned sel = s_mrow - 3u;
+		if (sel > idx)
+			s_mrow--;
+		else if (sel == idx || sel >= s_in_n)
+			s_mrow = s_in_n ? (uint8_t)(3u + (idx < s_in_n ? idx : s_in_n - 1u)) : 2u;
+	}
+	if (s_msg_top >= s_in_n)
+		s_msg_top = s_in_n ? (uint8_t)(s_in_n > 4u ? s_in_n - 4u : 0u) : 0;
+	state_touch();
+}
+
+/* message number before the reply-ack "}" (APRS 1.2 chapter 14: dedupe on MM, ignoring AA) */
+static unsigned seq_mm_len(const char *s)
+{
+	unsigned n = 0;
+
+	while (s[n] && s[n] != '}')
+		n++;
+	return n;
+}
+
+static bool seq_mm_same(const char *a, const char *b)
+{
+	unsigned na = seq_mm_len(a), nb = seq_mm_len(b);
+
+	if (na != nb)
+		return false;
+	for (unsigned i = 0; i < na; i++)
+		if (a[i] != b[i])
+			return false;
+	return true;
+}
+
+static unsigned entry_group_slot(const Msg_t *m)
+{
+	if (m->flags & MF_GRP1)
+		return 1u;
+	if (m->flags & MF_GRP2)
+		return 2u;
+	return 0u;
+}
+
+/* insert at the top of the bounded inbox, newest first; adjust the read/selection indices */
+static void inbox_add(const char *from, const char *kind, const char *text,
+                      const char *seq, uint8_t flags)
+{
+	Msg_t *m;
+
+	if (!s_in)
+		return;
+	if (s_in_n < APRS_BOX_N)
+		s_in_n++;
+	for (unsigned i = s_in_n - 1u; i; i--)
+		s_in[i] = s_in[i - 1u];
+	m = &s_in[0];
+	m->from[9] = m->kind[6] = m->text[67] = m->seq[5] = 0;
+	m->from[0] = m->kind[0] = m->text[0] = m->seq[0] = 0;
+	put(m->from, from);
+	put(m->kind, kind);
+	put(m->text, text);
+	put(m->seq, seq);
+	m->t = gAppsUptimeMs;
+	m->read = 0;
+	m->flags = flags;
+	if (s_view == V_READ) {
+		if (s_read + 1u < s_in_n)
+			s_read++;
+		else
+			read_message(0);
+	}
+	if (s_mrow > 2u && s_mrow < 2u + s_in_n)
+		s_mrow++;
+	state_touch();
+}
+
+static void notify_entry(const Msg_t *m, bool enabled)
+{
+	char b[32], *o;
+
+	if (!enabled)
+		return;
+	if (m->flags & APRS_X_EMERGENCY) {
+		o = put(b, "EMERG FROM ");
+		put(o, m->from);
+	} else if (m->flags & APRS_X_ALERT) {
+		o = put(b, "ALERT FROM ");
+		put(o, m->from);
+	} else if (msg_is_msg(m)) {
+		o = put(b, "MSG FROM ");
+		put(o, m->from);
+	} else {
+		o = msg_kind_text(m, b);
+		o = put(o, " FROM ");
+		put(o, m->from);
+	}
+	if (s_vmode) {                       /* the main screen: who, and the envelope; read when the app is opened */
+		APP_ModeSay(b, COLOR_WARN);
+		APP_Notify();
+	} else {
+		if ((s_view == V_LIST || s_view == V_DETAIL) && s_in_n)
+			read_message(0);             /* shown at once, unless something is being written or set */
+		if (m->flags & APRS_X_EMERGENCY)
+			say("EMERGENCY RECEIVED");
+		else if (m->flags & APRS_X_ALERT)
+			say("ALERT RECEIVED");
+		else if (msg_is_msg(m))
+			say("MESSAGE FOR YOU");
+		else {
+			char k[12];
+
+			msg_kind_text(m, k);
+			if (m->flags & (MF_GRP1 | MF_GRP2))
+				say("GROUP BULLETIN");
+			else if (k[0] == 'B' && k[1] == 'L')
+				say("BULLETIN RECEIVED");
+			else if (k[0] == 'A' && k[1] == 'N')
+				say("ANNOUNCEMENT");
+			else
+				say("MESSAGE RECEIVED");
+		}
+	}
+	RADIO_Beep(1500, 120);
+}
+
+/* a message to us, or an ack/rej to one of ours */
+static void message(const AprsHeard_t *h, uint8_t flags)
 {
 	char seq[3] = { (char)('0' + s_m_seq / 10u), (char)('0' + s_m_seq % 10u), 0 };
 	unsigned i;
@@ -1488,36 +2134,168 @@ static void message(const AprsHeard_t *h)
 		put(s_ack_seq, h->seq);
 		s_ack_ms = ACK_MS;
 	}
-	for (i = 0; i < s_in_n; i++)
-		if (same(s_in[i].from, h->from) && same(s_in[i].seq, h->seq) && same(s_in[i].text, h->text))
-			return;                      /* heard already (a digipeater's copy, or sent again) */
-	if (s_in_n < INBOX_N)
-		s_in_n++;
-	for (i = s_in_n - 1u; i; i--)
-		s_in[i] = s_in[i - 1u];
-	put(s_in[0].from, h->from);
-	put(s_in[0].text, h->text);
-	put(s_in[0].seq, h->seq);
-	s_in[0].t = gAppsUptimeMs;
-	s_in[0].read = false;
-	if (s_view == V_READ)
-		s_read++;                        /* the one on the screen moved down */
-	if (s_read >= INBOX_N)
-		read_message(0);
-	if (s_mrow > 2u && s_mrow < 2u + s_in_n)
-		s_mrow++;
-	pend_touch();                        /* the inbox survives the background -> app hand-over */
-	if (s_vmode) {                       /* the main screen: who, and the envelope; read when the app is opened */
-		char b[22];
-		put(put(b, "MSG FROM "), h->from);
-		APP_ModeSay(b, COLOR_WARN);
-		APP_Notify();
-	} else {
-		if (s_view == V_LIST || s_view == V_DETAIL)
-			read_message(0);             /* shown at once, unless something is being written or set */
-		say("MESSAGE FOR YOU");
+	{                                    /* reply-ack "{MM}AA": AA acknowledges our outgoing message number */
+		const char *aa = h->seq;
+
+		while (*aa && *aa != '}')
+			aa++;
+		if (*aa == '}' && aa[1] && s_m_acked == 1 && same(h->from, s_to) && same(aa + 1, seq)) {
+			s_m_acked = 2;
+			s_m_due_ms = 0;
+			say("MESSAGE RECEIVED");
+			RADIO_Beep(1500, 60);
+		}
 	}
-	RADIO_Beep(1500, 120);
+	for (i = 0; i < s_in_n && s_in; i++)
+		if (msg_is_msg(&s_in[i]) && same(s_in[i].from, h->from) &&
+		    seq_mm_same(s_in[i].seq, h->seq) && same(s_in[i].text, h->text))
+			return;                      /* heard already (a digipeater's copy, or sent again) */
+	inbox_add(h->from, "MSG ME", h->text, h->seq, flags);
+	if (s_in)
+		notify_entry(&s_in[0], true);
+}
+
+/* group name equality: configured 5 chars (space padded) and a raw 5 or 9 char field */
+static bool group5_configured(const char *g)
+{
+	for (unsigned i = 0; i < APRS_GRP_LEN; i++)
+		if (g[i] != ' ')
+			return true;
+	return false;
+}
+
+static bool group5_same(const char *a, const char *b)
+{
+	for (unsigned i = 0; i < APRS_GRP_LEN; i++)
+		if (a[i] != b[i])
+			return false;
+	return true;
+}
+
+static unsigned group_slot_field5(const char *field)
+{
+	for (unsigned g = 0; g < 2u; g++)
+		if (group5_configured(s_grp[g]) && group5_same(field, s_grp[g]))
+			return g + 1u;
+	return 0u;
+}
+
+/* general bulletin, announcement or configured group bulletin into the inbox */
+static bool handle_inbox_message(const AprsHeard_t *h, const AprsInfo_t *inf)
+{
+	char kind[7], seq[3] = { 0, 0, 0 };
+	uint8_t mflags = inf->flags;
+	unsigned slot = 0, found = APRS_BOX_N;
+	bool enabled = false, notify = false, same_text = false;
+
+	switch (inf->kind) {
+	case APRS_K_BULLETIN:
+		put(kind, "BLN");
+		seq[0] = (char)inf->id;
+		enabled = (s_opt & OPT_BLN) != 0;
+		break;
+	case APRS_K_ANNOUNCE:
+		put(kind, "ANN");
+		seq[0] = (char)inf->id;
+		enabled = (s_opt & OPT_ANN) != 0;
+		break;
+	case APRS_K_GROUP_BULLETIN:
+		slot = group_slot_field5(inf->to + 4);
+		if (!slot)
+			return false;            /* group not configured: not adopted or notified */
+		group_label(kind, slot);
+		seq[0] = (char)inf->id;
+		mflags |= slot == 1u ? MF_GRP1 : MF_GRP2;
+		enabled = true;                  /* configured group implies notifications ON */
+		break;
+	default:
+		return false;
+	}
+	if (s_in) {
+		for (unsigned i = 0; i < s_in_n; i++) {
+			const Msg_t *e = &s_in[i];
+
+			if (!same(e->from, h->from) || !same(e->kind, kind))
+				continue;
+			if (inf->kind == APRS_K_BULLETIN || inf->kind == APRS_K_ANNOUNCE ||
+			    inf->kind == APRS_K_GROUP_BULLETIN) {
+				if (e->seq[0] != seq[0])
+					continue;
+				if (inf->kind == APRS_K_GROUP_BULLETIN &&
+				    entry_group_slot(e) != slot)
+					continue;
+				found = i;
+				same_text = same(e->text, h->text);
+				break;
+			}
+			if (same(e->text, h->text)) {
+				found = i;
+				same_text = true;
+				break;
+			}
+		}
+	}
+	if (found < APRS_BOX_N && s_in) {
+		Msg_t *e = &s_in[found];
+
+		if (same_text) {
+			e->t = gAppsUptimeMs;
+			e->flags = mflags;
+			state_touch();
+		} else {
+			put(e->text, h->text);
+			e->t = gAppsUptimeMs;
+			e->read = 0;
+			e->flags = mflags;
+			state_touch();
+			notify = true;
+		}
+		if (notify)
+			notify_entry(e, enabled || (mflags & (APRS_X_EMERGENCY | APRS_X_ALERT)));
+		return true;
+	}
+	inbox_add(h->from, kind, h->text, seq, mflags);
+	if (s_in)
+		notify_entry(&s_in[0], enabled || (mflags & (APRS_X_EMERGENCY | APRS_X_ALERT)));
+	return true;
+}
+
+/* any alert or emergency packet not already stored as a message/bulletin */
+static void handle_alert(const AprsHeard_t *h, uint8_t flags)
+{
+	const char *kind = (flags & APRS_X_EMERGENCY) ? "EMERG" : "ALERT";
+	uint8_t clean = flags & (APRS_X_EMERGENCY | APRS_X_ALERT);
+	unsigned found = APRS_BOX_N;
+	bool same_text = false;
+
+	if (s_in && clean) {
+		for (unsigned i = 0; i < s_in_n; i++) {
+			const Msg_t *e = &s_in[i];
+
+			if (same(e->from, h->from) && same(e->kind, kind)) {
+				found = i;
+				same_text = same(e->text, h->text);
+				break;
+			}
+		}
+	}
+	if (found < APRS_BOX_N && s_in) {
+		Msg_t *e = &s_in[found];
+
+		e->t = gAppsUptimeMs;
+		e->flags = clean;
+		if (!same_text) {
+			put(e->text, h->text);
+			e->read = 0;
+			state_touch();
+			notify_entry(e, true);
+		} else
+			state_touch();
+		return;
+	}
+	inbox_add(h->from, kind, h->text, "", clean);
+	if (s_in)
+		notify_entry(&s_in[0], true);
 }
 
 /* As a mode: a station heard (not again within DUP_MS) on the main screen: "N0CALL-9 12.3MI NE", or what it is */
@@ -1544,16 +2322,34 @@ static void heard(const uint8_t *frame, unsigned len)
 	static char text[200];
 	char me[10];
 	AprsHeard_t h;
+	AprsInfo_t inf;
+	bool handled = false;
 
 	ble_busy_mark();                       /* a frame decoded: keep the BLE link off and restart the guard */
 	if (!AX25_ToText(frame, len, text, sizeof text))
 		return;
 	MON_Event("aprs", text);
 	APRS_CallText(me, &s_c);
-	if (!APRS_Describe(text, me, &h))
+	if (!APRS_DescribeEx(text, me, &h, &inf))
 		return;
-	if (for_me(&h) || h.kind[0] == 'R' || (h.kind[0] == 'A' && h.kind[1] == 'C'))
-		message(&h);
+	if (for_me(&h) || h.kind[0] == 'R' || (h.kind[0] == 'A' && h.kind[1] == 'C')) {
+		message(&h, inf.flags);
+		handled = true;
+	} else if (inf.kind == APRS_K_BULLETIN || inf.kind == APRS_K_ANNOUNCE ||
+	           inf.kind == APRS_K_GROUP_BULLETIN) {
+		handled = handle_inbox_message(&h, &inf);
+		if (inf.kind == APRS_K_BULLETIN)
+			put(h.kind, "BLN");
+		else if (inf.kind == APRS_K_ANNOUNCE)
+			put(h.kind, "ANN");
+		else if (inf.kind == APRS_K_GROUP_BULLETIN && handled)
+			put(h.kind, "GBLN");
+	}
+	if (!handled && (inf.flags & (APRS_X_EMERGENCY | APRS_X_ALERT)) &&
+	    !(h.kind[0] == 'A' && h.kind[1] == 'C') && !(h.kind[0] == 'R' && h.kind[1] == 'E')) {
+		handle_alert(&h, inf.flags);
+		handled = true;
+	}
 	for (unsigned i = 0; i < s_n; i++) {  /* heard before: to the top */
 		Heard_t e = s_heard[i];
 		bool same = true;
@@ -1570,7 +2366,7 @@ static void heard(const uint8_t *frame, unsigned len)
 		for (unsigned j = i; j; j--)
 			s_heard[j] = s_heard[j - 1];
 		s_heard[0] = e;
-		if (s_vmode && e.count == 1u && !for_me(&h))
+		if (s_vmode && e.count == 1u && !for_me(&h) && !handled)
 			pop(&e);
 		s_redraw = true;
 		return;
@@ -1585,8 +2381,9 @@ static void heard(const uint8_t *frame, unsigned len)
 	if (s_view == V_LIST)
 		s_sel = 0;
 	if (!for_me(&h)) {
-		RADIO_Beep(1000, 60);
-		if (s_vmode)
+		if (!handled)
+			RADIO_Beep(1000, 60);
+		if (s_vmode && !handled)
 			pop(&s_heard[0]);
 	}
 	s_redraw = true;
@@ -1606,12 +2403,19 @@ static void dx_reset(void)
 {
 	if (!s_dx) {
 		uint32_t len = 0;
-		uint8_t *m = SCRATCH_Get(&len);
-		if (!m || len < 2u * sizeof(Dx_t))
-			return;
+		uint8_t *m = s_scratch;
+		if (!m) {
+			m = SCRATCH_Get(&len);
+			if (!m || len < 2u * sizeof(Dx_t))
+				return;
+		}
 		s_dx = (Dx_t *)m;
-		if (len >= PEND_SCRATCH_OFF + sizeof(Pend_t))
-			s_scratch = m;
+		if (!s_scratch) {
+			if (len >= STATE_SCRATCH_OFF + sizeof(State_t)) {
+				s_scratch = m;
+				s_in = ((State_t *)(void *)(m + STATE_SCRATCH_OFF))->m;
+			}
+		}
 	}
 	for (unsigned k = 0; k < 2u; k++) {
 		s_dx[k].ones = 0;
@@ -1914,17 +2718,14 @@ static void start(bool fresh)
 
 	APP_AprsConf(p);
 	APRS_Unpack(p, &s_c);
-	{
-		const StorageFeature_t *st = store();
-		uint8_t o = 0;
-
-		s_opt = st && st->load(OPT_KEY, &o, sizeof o) == sizeof o ? (uint8_t)(o & 0x1Fu) : OPT_BLE;
-		s_opt_kept = s_opt;
-	}
 	if (fresh || !s_beacon_ms || s_beacon_ms > every_ms())
 		s_beacon_ms = every_ms();        /* as a mode: kept while it stops and starts again */
 	s_last = gAppsUptimeMs;
+	s_flag_prev = 0;
+	s_flag_seen_ms = s_flag_burst_ms = 0;
+	s_flag_hits = 0;
 	rx_start();
+	font_use_ram();                      /* glyphs read from scratch RAM while drawing, not flash */
 }
 
 static void vm_start(void)
@@ -1954,6 +2755,8 @@ static uint8_t choice(int by)
 		s_opt = (uint8_t)((s_opt & ~OPT_ALERT_MASK) | (a << OPT_ALERT_SHIFT));
 		return a;
 	}
+	case S_BLN:    if (by) s_opt ^= OPT_BLN; return (s_opt & OPT_BLN) != 0;
+	case S_ANN:    if (by) s_opt ^= OPT_ANN; return (s_opt & OPT_ANN) != 0;
 	case S_REGION: {
 		uint8_t r = region_of_freq();
 		int idx = r == 0xFFu ? 0 : (int)r;
@@ -1966,6 +2769,7 @@ static uint8_t choice(int by)
 				idx -= R_N;
 			s_region = (uint8_t)idx;
 			s_freq = REGIONS[idx].freq;
+			s_title_dirty = true;
 		}
 		return (uint8_t)idx;
 	}
@@ -1978,7 +2782,8 @@ static uint8_t choice(int by)
 	}
 }
 
-static bool typed_row(void) { return s_row == S_FREQ || s_row == S_CALL || s_row == S_LAT || s_row == S_LON; }
+static bool text_row(void) { return s_row == S_CALL || s_row == S_GBL1 || s_row == S_GBL2; }
+static bool typed_row(void) { return s_row == S_FREQ || text_row() || s_row == S_LAT || s_row == S_LON; }
 
 static void edit_start(void)
 {
@@ -1993,6 +2798,13 @@ static void edit_start(void)
 			s_ed[s_ed_n] = s_c.call[s_ed_n];
 		s_ed[s_ed_n] = 0;
 		TEXT_Start(&s_te, s_ed, 6, TEXT_CALL);   /* keypad letters, F numbers (ui/textentry.h) */
+	} else if (s_row == S_GBL1 || s_row == S_GBL2) {
+		const char *g = s_grp[s_row == S_GBL1 ? 0 : 1];
+
+		for (; s_ed_n < APRS_GRP_LEN && g[s_ed_n] != ' '; s_ed_n++)
+			s_ed[s_ed_n] = g[s_ed_n];
+		s_ed[s_ed_n] = 0;
+		TEXT_Start(&s_te, s_ed, APRS_GRP_LEN, TEXT_CALL);
 	} else
 		s_ed_neg = (s_row == S_LAT ? s_c.lat : s_c.lon) < 0;
 }
@@ -2013,6 +2825,7 @@ static void edit_done(void)
 		}
 		s_freq = f;                          /* none typed: the region's again */
 		s_region = region_from_freq(s_freq);
+		s_title_dirty = true;
 	} else if (s_row == S_CALL) {
 		char cs[7];
 		uint8_t ss;
@@ -2027,6 +2840,12 @@ static void edit_done(void)
 			TEXT_Start(&s_te, s_ed, 6, TEXT_CALL);   /* go on typing */
 			return;
 		}
+	} else if (s_row == S_GBL1 || s_row == S_GBL2) {
+		unsigned g = s_row == S_GBL1 ? 0u : 1u;
+
+		for (unsigned i = 0; i < APRS_GRP_LEN; i++)
+			s_grp[g][i] = i < s_ed_n ? s_ed[i] : ' ';
+		state_touch();
 	} else {
 		unsigned dd = s_row == S_LAT ? 2u : 3u;
 		uint32_t deg = 0, min10 = 0;
@@ -2078,7 +2897,7 @@ static void edit_key(KEY_Code_t k)
 				s_freq = s_old_freq;
 				s_region = s_old_region;
 			}
-			else if (s_row == S_BLE || s_row == S_FMT || s_row == S_SAVPOS) {
+			else if (s_row == S_BLE || s_row == S_FMT || s_row == S_SAVPOS || s_row == S_BLN || s_row == S_ANN) {
 				if (choice(0) != s_old)
 					(void)choice(1);
 			} else if (s_row == S_ALERT)
@@ -2087,7 +2906,7 @@ static void edit_key(KEY_Code_t k)
 				(void)choice(1);
 			s_view = V_SET;
 		}
-	} else if (s_row == S_CALL) {
+	} else if (text_row()) {
 		TextResult_t r = TEXT_Key(&s_te, k, gAppsUptimeMs);
 		s_ed_n = s_te.len;
 		if (r == TEXT_DONE)
@@ -2298,22 +3117,10 @@ static bool mon(const char *a)
 /* ------------------------------------------------------------------ the app */
 static void enter(void)
 {
+	state_load();
 	if (gAppMode) {                      /* as the main screen's mode */
 		vm_start();
 		return;
-	}
-	{
-		const StorageFeature_t *st = store();
-		uint32_t f = 0;
-		uint8_t r = R_AUTO;
-
-		s_freq = st && st->load(FREQ_KEY, &f, sizeof f) == sizeof f ? f : 0;
-		s_freq_kept = s_freq;
-		if (st && st->load(REGION_KEY, &r, sizeof r) == sizeof r && (r < R_N || r == 0xFFu))
-			s_region = r;
-		else
-			s_region = region_from_freq(s_freq);
-		s_region_kept = s_region;
 	}
 	s_vfo_was = gVfo;
 	APP_HoldSaves(true);
@@ -2328,15 +3135,21 @@ static void enter(void)
 	wide_set();
 	start(true);
 	gps_clear();
-	pend_restore();
 #if DEBUGGING
 	gMonApp = mon;
 #endif
 	s_view = V_LIST;
 	s_sel = 0;
+	s_mrow = 0;
+	s_msg_top = 0;
 	s_say_ms = 0;
 	s_redraw = true;
 	s_drawn = 0xFF;
+	s_draw_active = false;
+	s_draw_step = 0;
+	s_step_mask = 0;
+	s_set_top = 0;
+	s_title_dirty = false;
 	if (unread()) {                      /* a message taken in the background: show it at once */
 		unsigned i = 0;
 		while (i < s_in_n && s_in[i].read)
@@ -2355,7 +3168,8 @@ static void leave(void)
 			vm_end();
 		return;
 	}
-	pend_flush();                        /* foreground: keep the inbox in app storage */
+	state_touch();
+	state_flush();                       /* foreground: keep the state record in app storage */
 	gps_stop();
 	if (s_os)
 		FSKRX_SetSync(0, 0);             /* give the firmware its own sync word back */
@@ -2368,27 +3182,27 @@ static void leave(void)
 	APP_HoldSaves(false);
 	APRS_Pack(&s_c, p);
 	APP_SetAprsConf(p);
-	if (s_freq != s_freq_kept && store())
-		(void)store()->save(FREQ_KEY, &s_freq, sizeof s_freq);
-	if (s_region != s_region_kept && store()) {
-		(void)store()->save(REGION_KEY, &s_region, sizeof s_region);
-		s_region_kept = s_region;
-	}
-	if (s_opt != s_opt_kept && store()) {
-		(void)store()->save(OPT_KEY, &s_opt, sizeof s_opt);
-		s_opt_kept = s_opt;
-	}
 }
 
 static AppsResult_t key(KEY_Code_t k)
 {
+	s_key_ms = gAppsUptimeMs;
 	if (s_view == V_EDIT) {
 		edit_key(k);
+		if (s_view == V_EDIT) {
+			unsigned st = (unsigned)s_row >= s_set_top ? (unsigned)s_row - s_set_top : 0u;
+			if (st < SET_ROWS)
+				redraw_steps((uint16_t)(1u << st));
+		} else
+			s_redraw = true;
 		return APPS_STAY;
 	}
 	if (s_view == V_TYPE) {
 		type_key(k);
-		s_redraw = true;
+		if (s_view == V_TYPE && s_mrow < 2u)
+			redraw_steps((uint16_t)((1u << (s_mrow + 1u)) | (1u << 9)));
+		else
+			s_redraw = true;
 		return APPS_STAY;
 	}
 	if (s_view == V_CONFIRM) {
@@ -2412,12 +3226,22 @@ static AppsResult_t key(KEY_Code_t k)
 		return APPS_STAY;
 	}
 	if (s_view == V_READ) {
-		if (k == KEY_ACT_EXIT)
+		if (!s_in || !s_in_n) {
+			s_view = V_MSG;
+		} else if (k == KEY_ACT_EXIT)
 			s_view = V_MSG;
 		else if (k == KEY_ACT_MENU) {
-			reply_to(s_in[s_read].from);
-			s_mrow = 1;
-			type_start();
+			if (s_read < s_in_n && msg_is_msg(&s_in[s_read])) {
+				reply_to(s_in[s_read].from);
+				s_mrow = 1;
+				type_start();
+			}
+		} else if (k == KEY_STAR) {
+			inbox_delete(s_read);
+			if (!s_in_n)
+				s_view = V_MSG;
+			else
+				read_message(s_read);
 		} else if (k == KEY_ACT_UP && s_read)
 			read_message((uint8_t)(s_read - 1u));
 		else if (k == KEY_ACT_DOWN && s_read + 1u < s_in_n)
@@ -2427,40 +3251,74 @@ static AppsResult_t key(KEY_Code_t k)
 	}
 	if (s_view == V_MSG) {
 		unsigned rows = 3u + s_in_n;
+		if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
+			unsigned old_mrow = s_mrow, old_top = s_msg_top;
+			uint16_t mask = 0;
+
+			s_mrow = (uint8_t)((s_mrow + rows + (k == KEY_ACT_UP ? rows - 1u : 1u)) % rows);
+			msg_top_update();
+			if (old_mrow < 3u)
+				mask |= (uint16_t)(1u << (old_mrow + 1u));
+			if (s_mrow < 3u)
+				mask |= (uint16_t)(1u << (s_mrow + 1u));
+			if (old_top != s_msg_top) {
+				mask |= (uint16_t)(((1u << 5) | (1u << 6) | (1u << 7) | (1u << 8)));
+			} else {
+				if (old_mrow >= 3u && old_mrow - 3u - old_top < 4u)
+					mask |= (uint16_t)(1u << (5u + old_mrow - 3u - old_top));
+				if (s_mrow >= 3u && s_mrow - 3u - s_msg_top < 4u)
+					mask |= (uint16_t)(1u << (5u + s_mrow - 3u - s_msg_top));
+			}
+			mask |= (uint16_t)(1u << 9);
+			redraw_steps(mask);
+			return APPS_STAY;
+		}
 		if (k == KEY_ACT_EXIT)
 			s_view = V_LIST;
-		else if (k == KEY_ACT_UP)
-			s_mrow = (uint8_t)((s_mrow + rows - 1u) % rows);
-		else if (k == KEY_ACT_DOWN)
-			s_mrow = (uint8_t)((s_mrow + 1u) % rows);
+		else if (k == KEY_STAR && s_mrow >= 3u && s_mrow - 3u < s_in_n)
+			inbox_delete((unsigned)(s_mrow - 3u));
 		else if (k == KEY_ACT_MENU) {
 			if (s_mrow < 2u)
 				type_start();
 			else if (s_mrow == 2u)
 				send_message();
-			else
+			else if (s_mrow - 3u < s_in_n)
 				read_message((uint8_t)(s_mrow - 3u));
 		}
 		s_redraw = true;
 		return APPS_STAY;
 	}
 	if (s_view == V_SET) {
+		if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
+			unsigned old_row = s_row, old_top = s_set_top;
+			uint16_t mask = (uint16_t)(1u << SET_ROWS);
+
+			s_row = (uint8_t)((s_row + S_N + (k == KEY_ACT_UP ? S_N - 1u : 1u)) % S_N);
+			set_top_update();
+			if (old_top != s_set_top) {
+				mask |= (uint16_t)((1u << SET_ROWS) - 1u);
+			} else {
+				if (old_row >= old_top && old_row - old_top < SET_ROWS)
+					mask |= (uint16_t)(1u << (old_row - old_top));
+				if (s_row >= s_set_top && s_row - s_set_top < SET_ROWS)
+					mask |= (uint16_t)(1u << (s_row - s_set_top));
+			}
+			redraw_steps(mask);
+			return APPS_STAY;
+		}
 		if (k == KEY_ACT_EXIT) {
 			uint8_t p[APRS_PACK_LEN];
 			APRS_Pack(&s_c, p);
 			APRS_Unpack(p, &s_c);             /* as it will be kept (1/10 minute) */
 			s_beacon_ms = every_ms();
+			state_touch();
 			s_view = V_LIST;
 			if (gVfo.freq != aprs_freq()) {
 				gVfo.freq = aprs_freq();
 				RADIO_Apply();
 				rx_start();
 			}
-		} else if (k == KEY_ACT_UP)
-			s_row = (uint8_t)((s_row + S_N - 1u) % S_N);
-		else if (k == KEY_ACT_DOWN)
-			s_row = (uint8_t)((s_row + 1u) % S_N);
-		else if (k == KEY_ACT_MENU)
+		} else if (k == KEY_ACT_MENU)
 			edit_start();
 		s_redraw = true;
 		return APPS_STAY;
@@ -2482,11 +3340,22 @@ static AppsResult_t key(KEY_Code_t k)
 	}
 	if (k == KEY_ACT_EXIT)
 		return APPS_EXIT;
-	if (k == KEY_ACT_UP && s_sel)
-		s_sel--;
-	else if (k == KEY_ACT_DOWN && s_sel + 1u < s_n)
-		s_sel++;
-	else if (k == KEY_ACT_MENU && s_n)
+	if ((k == KEY_ACT_UP && s_sel) || (k == KEY_ACT_DOWN && s_sel + 1u < s_n)) {
+		unsigned old_sel = s_sel;
+		uint16_t mask = 0;
+
+		if (k == KEY_ACT_UP)
+			s_sel--;
+		else
+			s_sel++;
+		if (old_sel < s_n)
+			mask |= (uint16_t)(1u << (1u + old_sel));
+		if (s_sel < s_n)
+			mask |= (uint16_t)(1u << (1u + s_sel));
+		redraw_steps(mask);
+		return APPS_STAY;
+	}
+	if (k == KEY_ACT_MENU && s_n)
 		s_view = V_DETAIL;
 	else if (k == KEY_STAR) {
 		s_view = V_SET;
@@ -2519,9 +3388,11 @@ static AppsResult_t tick(bool full)
 	unsigned n;
 
 	gps_poll();
-	if (!s_vmode && s_pend_dirty && (!s_pend_try || gAppsUptimeMs - s_pend_try >= 1000u)) {
-		s_pend_try = gAppsUptimeMs ? gAppsUptimeMs : 1u;
-		pend_flush();                    /* storage rate-limits itself to one save every 5 s */
+	if (!s_vmode && !s_draw_active && s_state_dirty &&
+	    (!s_state_try || gAppsUptimeMs - s_state_try >= 1000u) &&
+	    gAppsUptimeMs - s_key_ms >= STATE_IDLE_MS) {
+		s_state_try = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+		state_flush();                   /* storage rate-limits itself to one save every 5 s */
 	}
 	if (s_os) {                         /* Bell 202: the app's own decoder reads the samples */
 		for (unsigned k = 0; k < 8u; k++)
@@ -2551,14 +3422,43 @@ static AppsResult_t tick(bool full)
 			s_redraw = true;
 	}
 	timers(s_view == V_LIST);
-	if ((full || s_redraw || s_drawn != s_view) && !(s_os && (RADIO_Carrier() || SYSTEM_Ms() - s_flagms < 1500u))) {
-		/* no full redraw (~80 ms) while a transmission is being decoded: the FSK FIFO would overflow (as RNS TNC) */
-		draw(full || (s_drawn != s_view && s_view <= V_DETAIL) || (s_drawn >= V_SET) != (s_view >= V_SET) || (s_drawn >= V_MSG) != (s_view >= V_MSG));   /* the title */
-		s_drawn = s_view;
-		s_redraw = false;
+	/* Keep the existing reception guard untouched: no drawing while receiving, so the 32-word FSK raw
+	 * FIFO cannot overflow during a frame. */
+	if (!(s_os && (RADIO_Carrier() || flag_busy(SYSTEM_Ms())))) {
+		/* A full redraw or a view change cancels pending targeted steps. */
+		if (s_step_mask && (s_step_view != s_view || s_redraw || full))
+			s_step_mask = 0;
+		if (s_step_mask && !s_draw_active) {
+			unsigned done_steps = 0;
+
+			for (unsigned bit = 0; bit < 16u && done_steps < 9u; bit++)
+				if (s_step_mask & (1u << bit)) {
+					s_step_mask &= (uint16_t)~(1u << bit);
+					draw_content_step(s_step_view, bit);
+					done_steps++;
+				}
+		} else if (s_draw_active || full || s_redraw || s_drawn != s_view) {
+			bool need_full = full || (s_draw_active && s_draw_full) ||
+			                 (s_drawn != s_view && s_view <= V_DETAIL) ||
+			                 (s_drawn >= V_SET) != (s_view >= V_SET) ||
+			                 (s_drawn >= V_MSG) != (s_view >= V_MSG) ||
+			                 s_view == V_CONFIRM;
+
+			if (!s_draw_active || full || s_redraw || s_draw_view != s_view) {
+				s_draw_active = true;
+				s_draw_step = 0;
+				s_draw_view = s_view;
+				s_draw_full = need_full;
+				s_redraw = false;
+			}
+			if (s_draw_active && draw_step()) {
+				s_draw_active = false;
+				s_drawn = s_draw_view;
+			}
+		}
 	}
 	return APPS_STAY;
 }
 
 USER_APP_FULL("APRS", enter, key, tick, leave, false, false,
-	"UP/DN  PICK\nMENU  DETAILS\n1  BEACON\n2  MESSAGES\n3  ALERT BEACON\n4  EMERGENCY BEACON\n*  SETTINGS\n0  RX MODE\nEXIT  LEAVE\nIN SETTINGS:\nMENU  PICK OR KEEP\nUP/DN  CHANGE\n*  N/S OR E/W", 0);
+	"UP/DN  PICK\nMENU  DETAILS\n1  BEACON\n2  MESSAGES\n3  ALERT BEACON\n4  EMERGENCY BEACON\n*  SETTINGS\n0  RX MODE\nEXIT  LEAVE\nIN MESSAGES:\nMENU  READ OR SEND\n*  DELETE\nIN SETTINGS:\nMENU  PICK OR KEEP\nUP/DN  CHANGE\n*  N/S OR E/W", 0);

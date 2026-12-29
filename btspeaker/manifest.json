@@ -1,0 +1,24 @@
+{
+  "name": "BT SPEAKER",
+  "title": "Bluetooth speaker",
+  "version": "0.4",
+  "category": "Bluetooth",
+  "description": "Your phone or PC plays through the radio, like a Bluetooth speaker. MENU sends the sound to an FM radio right beside it instead.",
+  "system": "1.0.28",
+  "needs": "FMRX_Source",
+  "classic": true,
+  "fmtx": true,
+  "news": "New.",
+  "sources": [
+    "btspeaker.c",
+    "sink.c",
+    "sbcdec.c",
+    "btc.c",
+    "sink.h",
+    "sbcdec.h",
+    "sbcdec_tables.h",
+    "btc.h",
+    "spp.h"
+  ],
+  "warning": "Experimental. FM broadcasting has its own rules in each country."
+}

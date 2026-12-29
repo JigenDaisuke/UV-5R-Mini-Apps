@@ -11,7 +11,7 @@
 //   t F SEC   follow the control channel on F (up to 600 s): @g lines for each call
 //   p         voice frames to the PC as they come (@a, 144 bits in hex, as sent), on / off       g  what was found
 //   v         the voice on the speaker on / off (on at the start; mbelib, ISC: MBELIB-COPYRIGHT)
-#define APP_VERSION "2.2"
+#define APP_VERSION "2.3"
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
 #define APP_NEEDS "SYS_Feature"                          // the kept wire volume (and who talks: APP_ModeSay, 1.0.12)
 #include "app/userapp.h"
@@ -983,7 +983,7 @@ static AppsResult_t tick(bool full)
 	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear("P25", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
+		Clear("P25", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : wv_speaker() ? "TO BT" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_mode == 4u && s_rx)
