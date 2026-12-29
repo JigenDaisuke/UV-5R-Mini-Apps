@@ -57,6 +57,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [AUDIO LINK](audiolink) | what the radio hears, to a phone over Bluetooth; press Listen on the Remote tab | Bluetooth |
 | [BT SPEAKER](btspeaker) | the radio as a Bluetooth speaker for a phone or PC, or its sound as an FM broadcast; needs a system with classic Bluetooth | Bluetooth |
 | [BEEP REPLY](beep_reply) | answers with a call sign in Morse after receiving a signal | Tools |
+| [REVERSI](reversi) | flip the other side's discs on an 8x8 board, against the radio or a second player | Games |
 | [DROP FOUR](dropfour) | four in a row, against the radio or a second player | Games |
 | [FLASH MAP](flashmap) | a read-only map of the external flash, with a hex or text dump | Tools |
 | [MINI SIEGE](minisiege) | a small medieval strategy game | Games |

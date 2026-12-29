@@ -1,0 +1,12 @@
+{
+  "name": "REVERSI",
+  "title": "Reversi",
+  "version": "1.0",
+  "author": "@TrimbleSoftware",
+  "category": "Games",
+  "description": "Flip the other side's discs on an 8x8 board, against the radio (easy, normal, hard) or a second player.",
+  "source": "reversi.c",
+  "picture": "reversi.png",
+  "needs": "SYS_Feature",
+  "system": "1.0.22"
+}
