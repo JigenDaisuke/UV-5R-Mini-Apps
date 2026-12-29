@@ -14,7 +14,7 @@
 // bits were wrong, CUT, the frames not read, GAP, how often the speaker ran out of sound (its end counts), L, samples come too late.
 //   m         the text messages                         o   the voice on the speaker on / off (on at the start)
 //   p         voice frames to the PC as they come (@a slot, 72 bits in hex), on / off; never those of an encrypted call
-#define APP_VERSION "2.2"
+#define APP_VERSION "2.3"
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
 #define APP_NEEDS "SYS_Feature"                          // the kept wire volume (and who talks: APP_ModeSay, 1.0.12)
 #include "app/userapp.h"
@@ -465,6 +465,24 @@ static bool on_call(void)                                // the call hunted for 
 	return false;
 }
 
+// The memory channel holding f, or -1. The hunt starts above the channel the system was followed from, so that the
+// site's channels stored after it are tried first and not every channel from number 1 (issue 102).
+static int chan_of(uint32_t f)
+{
+	Channel_t c;
+	int m = -1;
+
+	for (unsigned k = 0; k < CHANNEL_COUNT; k++) {
+		int n = CHANNEL_Next(m, 1);
+		if (n <= m)                                      // none, or back at the start
+			break;
+		m = n;
+		if (CHANNEL_Load((uint16_t)m, &c) && c.rx == f)
+			return m;
+	}
+	return -1;
+}
+
 static void hunt_next(void)                              // the next memory channel; the whole round seen: give up
 {
 	uint32_t f = chan_next();
@@ -508,7 +526,7 @@ static void take(uint16_t ch, uint32_t dst, unsigned slot, uint32_t f)
 			tune(f);
 	} else {
 		s_state = HUNT;                                  // here first: a Capacity Plus call may be on this very repeater
-		s_chan = -1;
+		s_chan = chan_of(s_homef);
 		s_first = -1;
 		if (s_sys != DMR_CAPPLUS)                        // a control channel carries no calls
 			hunt_next();
