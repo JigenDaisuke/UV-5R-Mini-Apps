@@ -14,7 +14,7 @@
 #include "a2dp.h"
 #include "sbc.h"
 
-#define APP_VERSION "2.1"
+#define APP_VERSION "2.2"
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "AUDIO_On"
 #define APP_RESIDENT 1                   /* RAM of its own: it stays connected while other apps are open */
@@ -71,6 +71,10 @@ typedef struct {
 static W_t *W;
 static W_t s_work;
 static bool s_fm;                        /* the FM receiver is on */
+static uint32_t s_last_call;            /* when the device was called, or last said something about pairing */
+static uint8_t  s_tries;                 /* calls of a new device in a row: after NEW_TRIES the app gives up and says so */
+static bool     s_failed;
+#define NEW_TRIES 5u
 static bool     s_want;                  /* a device is picked: call it, and again when the link drops */
 static bool s_live;                      /* Bluetooth is ours, also while the app runs on in the background */
 static void drain(void);
@@ -352,8 +356,11 @@ static void drain(void)
 				else if (b[0] == 0x01) {
 					s_looking = false;
 					s_redraw = true;
-				} else
+				} else {
+					if (b[0] == 0x16 || b[0] == 0x18 || b[0] == 0x31 || b[0] == 0x33 || b[0] == 0x36)
+						s_last_call = SYSTEM_Ms();   /* it pairs: no new call into the middle of that */
 					BTC_Event(b, (uint16_t)n);
+				}
 			}
 			else
 				BTC_Acl(b, (uint16_t)n);
@@ -595,7 +602,6 @@ static void stream(void)
 }
 
 /* the system's main loop calls this on every pass (BT_ClassicLink): the app's own tick is slower than the audio needs */
-static uint32_t s_last_call;
 
 /* the sound is up: the device goes to the top of the paired ones, with its key */
 static void remember(void)
@@ -702,6 +708,11 @@ static void pump(void)
 		s_last_call = SYSTEM_Ms();           /* a link that drops is called again 8 s later */
 	else if (s_want && SYSTEM_Ms() - s_last_call > 8000u) {
 		s_last_call = SYSTEM_Ms();
+		if (pair_of(W->cur.addr) < 0 && ++s_tries >= NEW_TRIES) {
+			s_want = false;
+			s_failed = s_redraw = true;
+			return;
+		}
 		key_for(W->cur.addr);
 		A2DP_Go();
 		BTC_Call(W->cur.addr);
@@ -770,6 +781,8 @@ static void call_device(const Dev_t *d)
 	A2DP_SetMediaBuffer(W->media, sizeof W->media);
 	A2DP_SetWanted(BITPOOL[W->cfg.rate]);
 	s_want = true;
+	s_failed = false;
+	s_tries = 0;
 	s_last_call = SYSTEM_Ms();
 	if (pair_of(d->addr) >= 0)
 		key_for(d->addr);
@@ -980,10 +993,10 @@ static void draw_home(void)
 		two(l, t, state);
 		line(row++, l, state[0] ? COLOR_INFO : COLOR_TEXT, s_row == i);
 	}
-	if (s_want && pair_of(W->cur.addr) < 0) {     /* a new one on its way */
+	if ((s_want || s_failed) && pair_of(W->cur.addr) < 0) {     /* a new one on its way */
 		label(t, &W->cur);
-		two(l, t, "CONNECTING");
-		line(row++, l, COLOR_INFO, false);
+		two(l, t, s_want ? "CONNECTING" : "NOT PAIRED");
+		line(row++, l, s_want ? COLOR_INFO : COLOR_WARN, false);
 	}
 	line(row++, "+ PAIR NEW DEVICE", COLOR_TEXT, s_row == n);
 	two(l, "SOUND", SRC_NAME[W->cfg.src]);
