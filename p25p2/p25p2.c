@@ -6,7 +6,7 @@
 //                5 holds the talkgroup, 6 skips it, 7 and 8 the wire's volume, EXIT stops, or leaves
 // From a PC (tools/radiomon.py `!app ...`): t F SEC  follow the control channel on F (10 Hz units; up to 600 s)      s  the totals
 //                                           d F SEC  the same, but stay on the control channel
-#define APP_VERSION "0.2"
+#define APP_VERSION "0.3"
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"
 #include "app/monitor.h"
@@ -556,7 +556,7 @@ static AppsResult_t tick(bool full)
 	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear("P25-P2", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
+		Clear("P25-P2", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : wv_speaker() ? "TO BT" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	follow_turn(false);

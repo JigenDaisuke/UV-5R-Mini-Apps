@@ -10,7 +10,7 @@
 // encryption: @e CIPHER ID STATE
 // The screen says how long ago the last call in each slot was, and of the last voice (a test line): BAD, how many percent of its protected
 // bits were wrong, CUT, the frames not read, GAP, how often the speaker ran out of sound (its end counts), L, samples come too late.
-#define APP_VERSION "0.1"
+#define APP_VERSION "0.2"
 #define APP_MODES "DMR-E"                                       // MODULATION offers it (system 1.0.28)
 #define APP_NEEDS "SYS_Feature"                          // the kept keys (and who talks: APP_ModeSay, 1.0.12)
 #include "app/userapp.h"
@@ -799,7 +799,7 @@ static AppsResult_t tick(bool full)
 		full = true;
 	s_redraw = false;
 	if (full) {
-		Clear("DMR-E", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
+		Clear("DMR-E", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : wv_speaker() ? "TO BT" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_run) {                                         // listening: what came since the last tick, the voice made

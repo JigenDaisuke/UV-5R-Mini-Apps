@@ -1030,7 +1030,7 @@ static AppsResult_t tick(bool full)
 		full = true;
 	s_redraw = false;
 	if (full) {
-		Clear("P25-E", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
+		Clear("P25-E", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : wv_speaker() ? "TO BT" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_mode == 4u && s_rx)
