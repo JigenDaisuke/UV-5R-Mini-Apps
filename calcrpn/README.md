@@ -4,7 +4,8 @@ A scientific calculator in reverse Polish notation (RPN) for the Baofeng UV-5R M
 [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). It has a three level stack; tap a number key for its
 digit, hold it for a function.
 
-**Tested on a real radio (UV5RMINI NRF V0.26, Hardware:V1.0).** Also tested on a PC and in the project's radio emulator.
+**Version 1.0 tested on a real radio (UV5RMINI NRF V0.26, Hardware:V1.0).** Also tested on a PC and in the project's radio
+emulator. New in 1.1, the kept FIX setting, so far only there.
 
 ![CALC RPN: the stack, and the functions of the held keys](calcrpn.png)
 
@@ -47,7 +48,8 @@ Tap the same one twice again to turn it off. The title bar shows the setting, `F
 - FIX changes only what is shown; the sums still use every digit. The number being typed is shown as typed.
 - A number too large for ten digits, or so small that it would show as zero, has an exponent: 0.001 in FIX 2 is `1.00E-3`.
 - When there is no room for all the decimals in the large number, the line under it has more of them.
-- FIX is off when the app opens.
+- The setting is kept when the app closes and when the radio is switched off, FIX turned off too. It is written when you
+  leave the app, or ten seconds after a change. A system without storage for apps starts with FIX off each time.
 
 ## The stack
 
@@ -84,7 +86,7 @@ Tap the same one twice again to turn it off. The title bar shows the setting, `F
 - An angle can be up to 1E12 degrees or 1E6 radians.
 - When something cannot be done (`DIVIDE BY 0`, `ROOT OF MINUS`, `ONLY -1 TO 1`, `NO TANGENT`, `ANGLE TOO LARGE`,
   `OVERFLOW`) the reason is shown in red and the stack stays as it was.
-- The stack is not kept when the app closes.
+- The stack is not kept when the app closes; the FIX setting is.
 
 ## Install
 
@@ -94,6 +96,13 @@ It needs system 1.0.22 or newer.
 2. Load `calcrpn.c` with **Open files**.
 3. Connect the radio, read the note on the page, and click **Build and install**.
 4. Press MENU on the radio. It restarts, and CALC RPN is in **MENU > APPS**.
+
+## Versions
+
+| Version | What |
+| --- | --- |
+| 1.1 | the FIX setting is kept |
+| 1.0 | the first one |
 
 ## Files
 
@@ -105,6 +114,6 @@ It needs system 1.0.22 or newer.
 | `calcrpn-screens.png` | more screens, from the radio emulator |
 
 The radio's compiler (Clang for the pi32v2) has double precision arithmetic but no math library, so the square root, the
-trigonometry and the number formatting are in `calcrpn.c`. The app takes 10,232 bytes.
+trigonometry and the number formatting are in `calcrpn.c`. The app takes 10,420 bytes.
 
 When you change the app, raise the version in both `calcrpn.c` (`APP_VERSION`) and `manifest.json`.

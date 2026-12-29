@@ -16,7 +16,7 @@
  * trigonometry and the number formatting are here. Shown to ten digits; double has about sixteen. */
 #include "app/userapp.h"
 
-#define APP_VERSION "1.0"
+#define APP_VERSION "1.1"
 #define APP_SYSTEM  "1.0.22"             /* the input table: keys held */
 
 /* ---------------------------------------------------------------- the mathematics */
@@ -257,6 +257,8 @@ static void format(char *o, double v, int width, int fix)
 #define ENTRY 10                         /* digits typed */
 #define TWICE_MS 300u                    /* two taps of a digit, press to press, faster than most people type 55 */
 #define ALONE_MS 700u                    /* ... and no key after them */
+#define KEEP_KEY 0x314E5052u             /* "RPN1": our record in the app's own flash (app/appdata.h) */
+#define KEEP_MS  10000u                  /* a new FIX is written when the app closes, or after this long */
 #define GAP_MS 100u                      /* no tick for this long: a call or the help page was over the app */
 
 static double      s_x, s_y, s_z;
@@ -269,6 +271,9 @@ static const char *s_did;                /* the last function */
 static bool        s_redraw;
 static int8_t      s_fix;                /* the decimals shown, or -1: as many as there are */
 static char        s_fix_text[8];
+static const StorageFeature_t *s_store;  /* 0: an older system, FIX is not kept */
+static int8_t      s_kept;               /* what the flash has */
+static uint32_t    s_keep_ms;            /* the last change, or the last try */
 
 static const InputFeature_t *s_keys;     /* 0: an older system, a digit acts at once and there are no functions */
 static KEY_Code_t  s_pend;               /* waits: a tap or held */
@@ -484,6 +489,28 @@ static bool rub_out(void)
 
 /* ---------------------------------------------------------------- the keys */
 
+static void load_fix(void)
+{
+	int32_t v;
+
+	s_fix = -1;
+	s_store = (const StorageFeature_t *)SYS_Feature(SYS_FEATURE_STORE, 1);
+	if (s_store && s_store->size < offsetof(StorageFeature_t, save) + sizeof s_store->save)
+		s_store = 0;
+	if (s_store && s_store->load(KEEP_KEY, &v, sizeof v) == sizeof v && v >= 0 && v <= 9)
+		s_fix = (int8_t)v;
+	s_kept = s_fix;
+}
+/* only when it changed: the flash wears, and the system takes one save in 5 s */
+static void save_fix(void)
+{
+	int32_t v = s_fix;
+
+	if (s_store && s_fix != s_kept && s_store->save(KEEP_KEY, &v, sizeof v) == sizeof v)
+		s_kept = s_fix;
+	s_keep_ms = gAppsUptimeMs;
+}
+
 static void title(void)
 {
 	char b[8], *o = b;
@@ -510,6 +537,7 @@ static void fix_tick(void)
 	s_n = 0;
 	s_minus = false;
 	s_fix = s_fix == s_two ? -1 : s_two;
+	s_keep_ms = gAppsUptimeMs;
 	if (s_fix < 0)
 		s_did = "FIX OFF";
 	else {
@@ -600,12 +628,14 @@ static void enter(void)
 	s_pend = s_rep = KEY_INVALID;
 	s_tick_ms = gAppsUptimeMs;
 	s_rad = s_quit = s_twice = false;
-	s_fix = s_first = -1;
+	s_first = -1;
+	load_fix();
 	clear_all();
 	s_redraw = true;
 }
 static void leave(void)
 {
+	save_fix();
 	if (s_claimed)
 		s_keys->release(INPUT_BIT(KEY_HASH));
 }
@@ -781,6 +811,8 @@ static AppsResult_t tick(bool full)
 	}
 	keys_tick();
 	fix_tick();
+	if (s_fix != s_kept && s_pend == KEY_INVALID && gAppsUptimeMs - s_keep_ms >= KEEP_MS)
+		save_fix();
 	if (full || s_redraw) {
 		s_redraw = false;
 		draw();
