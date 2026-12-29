@@ -111,6 +111,18 @@ static bool dac_start(int16_t *ring, uint32_t n)
 	return true;                         // the first block finds the converter on PC6 and turns it
 }
 
+// The system's own internal input (RX AUDIO, driver/wire.c) is the same place, but it always turns both enables off: the first way, which
+// cut the upper half off on an NRFB radio. After it has started, the enable that s_dac_way leaves alone is turned on again. The system
+// puts both back when it stops. con1: DAA_CON1 from before it started
+static void dac_lent(uint32_t con1)
+{
+	s_dac_con1 = con1;
+	s_dac_on = true;
+	DAC_CON1 |= con1 & DAC_RIGHT & ~DAC_WAY[s_dac_way];
+}
+
+static void dac_lent_back(void) { s_dac_on = false; }
+
 static void dac_tick(void)               // opened again behind our back
 {
 	if (s_dac_on && (DAC_CON1 & DAC_WAY[s_dac_way]))

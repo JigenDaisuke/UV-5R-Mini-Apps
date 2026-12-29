@@ -11,6 +11,7 @@
 // with the A/B line only the counters.
 // A/B a second time shows the input and its level. There MENU changes between the DAC's output and PC6, the wire, # between two ways to
 // let go of the DAC, V/M turns the receiver's sound down by 6, 12 and 18 dB. These are kept.
+// A system with RX AUDIO looks for the wire and picks the input itself; MENU does nothing then. Older ones get the DAC's output too.
 // The display stays lit while the app is open.
 //
 // Built with the App builder from sstv.app.txt (mkapp.py) against the system's sources.
@@ -23,7 +24,7 @@
 #include "sstv_dac.h"
 #include "sstv_link.h"
 
-#define APP_VERSION "1.4"
+#define APP_VERSION "1.6"
 #define APP_NEEDS "BT_Raw"           // the rest of what the site shows is in manifest.json
 
 #define RING     4096u               // 170 ms of the wire's samples
@@ -71,6 +72,7 @@ static uint32_t s_freq, s_rd;        // s_freq: without s_off
 static int32_t  s_off;               // tuned away from it, 10 Hz units; not saved
 static uint16_t s_keep2b, s_keep48;
 static bool     s_claimed, s_stream, s_listen, s_dac_ok;
+static bool     s_sys, s_wire;       // the system has RX AUDIO and picks the input; the input is PC6
 static uint8_t  s_diag;              // 1: how it keeps up, 2: the input's level
 // the level in the converter's steps, 0 to 1023: this second's sums from 432, and the last second's
 static int32_t  s_lv_sum;
@@ -246,11 +248,30 @@ static void level_done(void)             // once a second
 	level_clear();
 }
 
+static bool system_input(void)           // RX AUDIO: it shows what it found, 2 s. Before Bluetooth and the receiver
+{
+#ifdef SYS_FEATURE_RX_AUDIO
+	return APP_RxOpen("SSTV", false);
+#else
+	return false;
+#endif
+}
+
+static bool system_internal(void)
+{
+#ifdef SYS_FEATURE_RX_AUDIO
+	return APP_RxInternal();
+#else
+	return false;
+#endif
+}
+
 static void input_stop(void)
 {
-	if (!s_keep.pc6)
+	if (!s_sys && !s_wire)
 		dac_stop();
 	else {
+		dac_lent_back();
 		s_io->analog_stop();
 		if (s_claimed)
 			s_io->pin_release(PIN_WIRE);
@@ -267,12 +288,17 @@ static void input_start(void)
 	s_filling = false;
 	s_rest = s_rms = s_lo = s_hi = 0;
 	level_clear();
-	if (s_keep.pc6) {
+	s_wire = s_sys ? !system_internal() : s_keep.pc6;
+	if (s_sys || s_wire) {
+		uint32_t con1 = DAC_CON1;
+
 		s_claimed = s_io->pin_claim(PIN_WIRE, IO_MODE_IN);
 		s_stream = s_claimed && s_io->analog_stream(PIN_WIRE, WIRE_RATE, s_m->ring, RING);
+		if (s_stream && !s_wire)
+			dac_lent(con1);
 	} else
 		s_stream = s_dac_ok && dac_start(s_m->ring, RING);
-	s_why = s_stream ? 0 : s_keep.pc6 ? "WIRE BUSY" : "NO DAC";
+	s_why = s_stream ? 0 : s_wire ? "WIRE BUSY" : "NO DAC";
 	s_t = SYSTEM_Raw();
 }
 
@@ -290,7 +316,7 @@ static void input_change(void)           // a picture under way ends
 static void enter(void)
 {
 	const IoFeature_t *io = (const IoFeature_t *)SYS_Feature(SYS_FEATURE_IO, IO_FEATURE_REV);
-	const StorageFeature_t *st = (const StorageFeature_t *)SYS_Feature(SYS_FEATURE_STORE, APPDATA_FEATURE_REV);
+	const StorageFeature_t *st = (const StorageFeature_t *)SYS_Feature(SYS_FEATURE_STORE, 1);
 	const InputFeature_t *in = (const InputFeature_t *)SYS_Feature(SYS_FEATURE_INPUT, INPUT_FEATURE_REV);
 	const LightFeature_t *light = (const LightFeature_t *)SYS_Feature(SYS_FEATURE_LIGHT, 1);   // backlight() is in the first revision
 	const uint16_t need = (uint16_t)(offsetof(IoFeature_t, analog_stop) + sizeof(io->analog_stop));
@@ -331,6 +357,7 @@ static void enter(void)
 	memset(s_m, 0, size);
 	s_dac_way = s_keep.way;
 	s_dac_ok = dac_ready();              // before Bluetooth
+	s_sys = system_input();
 	decoder((uint8_t)SYSTEM_Raw());      // an id the phone has not just seen: it would go on with that picture
 	(void)BLE_Start();                   // before the samples run: it takes a while. Without it the display still works
 	keep();
@@ -400,9 +427,10 @@ static AppsResult_t key(KEY_Code_t k)
 		digit(d);
 	else if (k == KEY_UP || k == KEY_DOWN)
 		step(k == KEY_UP ? OFF_STEP : -OFF_STEP);
-	else if (k == KEY_MENU && s_diag == 2u)
-		input_change();
-	else if (k == KEY_VM && s_diag == 2u) {
+	else if (k == KEY_MENU && s_diag == 2u) {
+		if (!s_sys)
+			input_change();
+	} else if (k == KEY_VM && s_diag == 2u) {
 		s_keep.down = (uint8_t)((s_keep.down + 1u) & 3u);
 		gain();
 		save();
@@ -573,7 +601,7 @@ static bool text(void)
 		Put(o, " KHZ");
 	} else if (s_diag == 2u)
 		{
-		o = s_keep.pc6 ? Put(b, "PC6") : PutInt(Put(b, "DAC"), s_dac_way + 1);
+		o = s_wire ? Put(b, "PC6") : PutInt(Put(b, s_sys ? "INT" : "DAC"), s_dac_way + 1);
 		PutInt(Put(PutInt(Put(o, " REST "), s_rest), " RMS "), s_rms);
 	} else if (s_diag)
 		PutInt(Put(PutInt(Put(b, "S"), (int)s_rate), " MIN "), (int)s_low);
@@ -597,7 +625,7 @@ static bool text(void)
 	if (s_diag == 2u) {
 		o = PutInt(Put(PutInt(Put(b, "L"), s_lo), " H"), s_hi);
 		o = PutInt(Put(o, " G-"), 6 * s_keep.down);
-		if (!s_keep.pc6)
+		if (!s_sys && !s_wire)
 			PutInt(Put(o, " T"), (int)(s_dac_turns % 100u));
 	} else if (s_diag) {
 		o = PutInt(Put(b, "C"), s_cpu);
@@ -652,8 +680,7 @@ static AppsResult_t tick(bool full)
 	if (s_light)
 		s_light->backlight(true);        // the system's timer turns it off behind our back: on again
 	hash_edges();
-	if (!s_keep.pc6)
-		dac_tick();
+	dac_tick();
 	if (s_stream)
 		drain();
 	phone();

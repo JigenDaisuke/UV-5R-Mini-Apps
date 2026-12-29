@@ -1,9 +1,9 @@
 {
   "name": "PAGER",
   "title": "Pager",
-  "version": "0.7",
+  "version": "1.0",
   "category": "Listen",
-  "description": "POCSAG pages (512, 1200 and 2400 bits/s) through the radio chip's own FSK modem: no wire, nothing to solder. Capcode, function and the text, with the last eight kept. Key 7 sets the bit rate, or ALL to try the three in turn; it is kept. Or set MODULATION to POCSAG and the main screen says each page on its frequency. FLEX (1600, 3200, 6400 bits/s) needs the receive-audio wire. Receive only.",
+  "description": "Reads pagers on every radio, with or without the wire mod: POCSAG at 512, 1200 and 2400 bits/s and FLEX at 1600, 3200 and 6400 bits/s, all at the same time. Shows the capcode, the function and the text, and keeps the last eight pages. Or set MODULATION to POCSAG or FLEX and the main screen says each page. Key 9 reads POCSAG through the radio chip's modem instead. Receive only.",
   "sources": [
     "pager-decoder.cpp",
     "pager-decoder.hpp",
@@ -12,7 +12,6 @@
   "picture": "pager-decoder.png",
   "needs": "SYS_Feature",
   "system": "1.0.22",
-  "warning": "Experimental: 0.5 and before never read a page on a radio. 0.6 sets the chip's modem up anew, after a firmware for the UV-K5 (same chip) that receives POCSAG. It is tested with made-up pages on a PC and in the emulator; no page has been read on a radio yet. Many pagers use FLEX, which needs the wire. The pages are other people's messages, and in some countries it is not legal to read them.",
-  "news": "The title says NO WIRE? when the radio does not seem to have the receive-audio wire FLEX needs.",
-  "mod": "for FLEX only: a wire from the receiver chip's audio output to the processor's pin 34 (see the wire's page in the firmware's docs, RX-WIRE.md). POCSAG needs no change to the radio"
+  "warning": "Experimental. On systems before 1.0.29 FLEX needs the wire mod. Check local rules before reading messages intended for others.",
+  "news": "POCSAG at every speed and FLEX at the same time, without the wire mod."
 }

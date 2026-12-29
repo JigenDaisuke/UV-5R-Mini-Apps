@@ -1,4 +1,4 @@
-// POCSAG and FLEX, from the demodulated samples of an FM receiver (24 000 a second, the receive-audio wire).
+// POCSAG and FLEX, from the demodulated samples of an FM receiver (24 000 a second, the receive-audio input).
 //
 // POCSAG: 512, 1200 or 2400 bits/s, NRZ 2-FSK, a preamble of 1010..., one 32-bit sync word (0x7CD215D8) and batches of 16
 // codewords (8 frames of 2). Each codeword: a flag, 20 data bits, 10 bits of BCH(31,21) and even parity; up to 2 wrong bits are
@@ -42,11 +42,17 @@ typedef struct {
 	char     text[PAGER_TEXT];
 } PagerPage;
 
+#ifdef __clang__
+#pragma clang attribute push (__attribute__((target("arch=r3"))), apply_to = function)   // the processor's floating point unit
+#endif
 // ---- the bit clock ----
 // One of these takes the discriminator's output and gives a symbol for each bit. The level is integrated over the symbol, and
 // the zero crossings move the symbol's edge a little towards them (a bit clock that follows the signal, not one to lock).
 struct PagerDemod {
-	float    dc, env, sum;
+	float    dc, env, last, sum, core;  // last: the sample before; core: the middle of the symbol only, away from its neighbours
+	float    hi, lo;              // what a 1 and a 0 came to in two levels: the outer two of four
+	float    mid, unit;           // in four levels: the middle, and a third of the way to the outer ones
+	uint16_t ncore;
 	int32_t  pos, inc;            // in 1/65536 samples
 	uint16_t n;
 	int8_t   sign;
@@ -54,7 +60,8 @@ struct PagerDemod {
 
 	void init(uint16_t rate, uint8_t lv)
 	{
-		dc = env = sum = 0;
+		dc = env = last = sum = core = hi = lo = 0;
+		ncore = 0;
 		sign = 0;
 		n = 0;
 		pos = 0;
@@ -65,8 +72,10 @@ struct PagerDemod {
 		inc = (int32_t)(24000.0f * 65536.0f / (float)rate);
 		levels = lv;
 		pos = 0;
-		sum = 0;
-		n = 0;
+		sum = core = 0;
+		n = ncore = 0;
+		mid = (hi + lo) * 0.5f;
+		unit = (hi - lo) * (1.0f / 6.0f);
 	}
 	bool step(int x, uint8_t *out)
 	{
@@ -74,34 +83,52 @@ struct PagerDemod {
 		int8_t s;
 		float v;
 
-		dc += y * 0.00025f;                  // the wire's rest, a little below 0
+		if (levels == 2)
+			dc += y * 0.00025f;              // the input's rest; four levels follow it in `mid`
 		a = y < 0 ? -y : y;
 		if (a > env)
 			env += (a - env) * 0.2f;
 		else
 			env -= env * 0.00002f;
 		s = y >= 0 ? 1 : -1;
-		if (n && s != sign && a > env * 0.15f) {
-			float at = (float)pos / 65536.0f, t = (float)inc / 65536.0f;
-			float err = at > t * 0.5f ? at - t : at;
-			if (err > 1.0f || err < -1.0f)        // a sample's worth is the detector's own delay: no correction
-				pos -= (int32_t)((err > 0 ? err - 1.0f : err + 1.0f) * 0.08f * 65536.0f);
+		if (s != sign && a > env * 0.15f) {      // it went through zero between the last sample and this one: where a symbol should end
+			float z = last < 0 ? -last : last, tt = (float)inc / 65536.0f;
+			float err = (float)pos / 65536.0f - 0.5f + z / (z + a);
+
+			if (err > tt * 0.5f)
+				err -= tt;
+			pos -= (int32_t)(err * (levels == 2 ? 0.08f : 0.03f) * 65536.0f);
 		}
+		last = y;
 		sign = s;
 		sum += y;
 		n++;
+		if (pos * 5 >= inc && (pos + 65536) * 5 <= inc * 5 - inc / 2) {
+			core += y;
+			ncore++;
+		}
 		pos += 65536;
 		if (pos < inc)
 			return false;
 		v = sum / (float)n;
+		a = ncore ? core / (float)ncore : v;
 		pos -= inc;
-		sum = 0;
-		n = 0;
-		if (levels == 2)
+		sum = core = 0;
+		n = ncore = 0;
+		if (levels == 2) {
 			*out = v >= 0 ? 0 : 3;
-		else {
-			float th = env * 0.666f;
-			*out = v > th ? 0 : v >= 0 ? 1 : v > -th ? 2 : 3;
+			if (v >= 0)
+				hi += (a - hi) * 0.1f;
+			else
+				lo += (a - lo) * 0.1f;
+		} else {
+			float e = a - mid, want;
+
+			*out = e > 2.0f * unit ? 0 : e >= 0 ? 1 : e > -2.0f * unit ? 2 : 3;
+			want = (float)(3 - 2 * (int)*out);   // 3, 1, -1, -3 units
+			e -= want * unit;
+			mid += e * 0.02f;
+			unit += e * want * 0.002f;
 		}
 		return true;
 	}
@@ -283,6 +310,7 @@ struct PagerPocsag {
 	uint32_t   inv;              // the batch came the other way round (sync seen inverted)
 	uint16_t   nbit;
 	uint8_t    batch, widx;
+	uint8_t    clean;            // words without a wrong bit since the sync word was found: noise has one in a thousand
 	bool       active;
 	uint32_t   cap;
 	uint32_t   last;             // samples at the last word
@@ -327,6 +355,9 @@ struct Pager {
 	uint32_t  seq, npage;
 	uint32_t  syncs, bad, dropped, samples;
 
+	bool      internal;                  // the samples come from the internal input (the app says so after init)
+	int32_t   slow;                      // what lies below 8 Hz there, in 1/16 of the samples' units
+
 	volatile int16_t  ring[PAGER_RING];
 	volatile uint32_t in;
 	uint32_t out;
@@ -342,6 +373,8 @@ struct Pager {
 	{
 		samples = 0;
 		syncs = bad = 0;
+		internal = false;
+		slow = 0;
 		chip.locks = chip.good = chip.wrong = chip.slips = chip.e01 = chip.e10 = 0;
 		reset();
 		clear();
@@ -448,6 +481,7 @@ struct Pager {
 				r.batch = 1;
 				r.widx = 0;
 				r.nbit = 0;
+				r.clean = 0;
 				r.inv = inv;
 				r.last = samples;
 			}
@@ -473,6 +507,8 @@ struct Pager {
 			return;
 		}
 		w = r.sh ^ r.inv;
+		if (!pager_bch_syn(w >> 1) && !(pager_popcount(w) & 1u) && r.clean < 255u)
+			r.clean++;
 		if (pager_fix_pocsag(&w))
 			poc_word(r, ri, w);
 		else
@@ -528,6 +564,7 @@ struct Pager {
 
 		c.state = 1;
 		c.ri = (uint8_t)ri;
+		poc[ri].clean = 255;                 // the chip's batches are judged by chip_batch
 		c.srm = c.srl = 0;
 		c.wait = 0;
 		c.nbytes = c.nb = 0;
@@ -766,6 +803,8 @@ struct Pager {
 		if (!r.active)
 			return;
 		r.active = false;
+		if (r.clean < 2u)
+			return;                      // noise that looked like a sync word (once in a minute or two), not a page
 		len = r.nbits;
 		if (!len) {
 			add_page(r.cap, PAGER_POCSAG, PAGER_TONE, RATE[r.rate], r.func, "");
@@ -827,7 +866,7 @@ struct Pager {
 
 	void flex_data(uint8_t sym)
 	{
-		uint8_t a = sym > 1u ? 0u : 1u;
+		uint8_t a = sym > 1u ? 1u : 0u;      // the marker of flex_sync is the sync's second half, sent inverted: a 1 is the other way round here
 		uint8_t b = (sym == 1u || sym == 2u) ? 1u : 0u;
 		uint32_t idx = ((flex.dcnt >> 5) & 0xFFF8u) | (flex.dcnt & 7u);
 
@@ -879,7 +918,7 @@ struct Pager {
 			break;
 		case 1:
 			if (flex.nfiw >= 16u)
-				flex.fiw |= (uint32_t)(s < 2u ? 1u : 0u) << (flex.nfiw - 16u);
+				flex.fiw |= (uint32_t)(s < 2u ? 0u : 1u) << (flex.nfiw - 16u);
 			flex.nfiw++;
 			if (flex.nfiw == 48u) {
 				flex.state = 0;
@@ -912,16 +951,26 @@ struct Pager {
 
 	void flex_frame(void)
 	{
-		if (flex.baud == 1600u)
-			flex_phase(flex.words[0]);
-		else {
-			flex_phase(flex.words[0]);
-			if (flex.levels == 4u)
-				flex_phase(flex.words[1]);
+		flex_phase(flex.words[0]);
+		if (flex.levels == 4u)
+			flex_phase(flex.words[1]);
+		if (flex.baud != 1600u) {
 			flex_phase(flex.words[2]);
 			if (flex.levels == 4u)
 				flex_phase(flex.words[3]);
 		}
+	}
+
+	static bool flex_long(uint32_t a)            // the first word of a two-word address
+	{
+		return (a >= 1u && a <= 0x8000u) || (a >= 0x1E0001u && a <= 0x1F0000u) || (a >= 0x1F7FFFu && a <= 0x1FFFFEu);
+	}
+
+	static uint32_t flex_cap(uint32_t a, uint32_t b)     // a long address' capcode (above 32 bits it wraps: only the highest few)
+	{
+		if (a <= 0x8000u)
+			return b >= 0x1F7FFFu ? a + (0x1FFFFFu - b) * 32768u + 2068480u : a + (b - 1933312u) * 32768u + 2068480u;
+		return a - 0x1F7FFFu + (b - 1867776u) * 32768u + 2068479u;
 	}
 
 	void flex_phase(uint32_t *ph)
@@ -943,64 +992,85 @@ struct Pager {
 			return;                      // nothing in this phase
 		vo = (biw >> 10) & 0x3Fu;
 		ao = ((biw >> 8) & 3u) + 1u;
-		if (vo < ao || vo + (vo - ao) >= 88u)
+		if (vo < ao || vo + (vo - ao) > 88u)
 			return;
 		for (unsigned i = ao; i < vo; i++) {
 			uint32_t aw = ph[i], viw, cap;
-			unsigned j, mw1, len, mw2;
+			unsigned j = vo + i - ao, first, n;
+			bool two;
 			uint8_t type;
 
 			if (aw == 0 || aw == 0x1FFFFFu || aw == 0xFFFFFFFFu)
 				continue;
-			j = vo + i - ao;
+			two = flex_long(aw);
+			cap = aw - 0x8000u;
+			if (two) {                       // its vector has two words too; the second is the message's first word
+				if (++i >= vo || ph[i] == 0xFFFFFFFFu)
+					continue;
+				cap = flex_cap(aw, ph[i]);
+			}
 			viw = ph[j];
 			if (viw == 0xFFFFFFFFu)
 				continue;
 			type = (uint8_t)((viw >> 4) & 7u);
-			mw1 = (viw >> 7) & 0x7Fu;
-			len = (viw >> 14) & 0x7Fu;
-			cap = aw > 0x8000u ? aw - 0x8000u : aw;
+			first = (viw >> 7) & 0x7Fu;
 			if (type == 2u) {
-				add_page(cap, PAGER_FLEX, PAGER_TONE, (uint16_t)rate, 0xFF, "");
+				if ((first & 3u) == 0u)      // three figures in the vector itself, five more in a long address' second word
+					flex_short(viw >> 9, two ? ph[j + 1u] : 0xFFFFFFFFu, cap, (uint16_t)rate);
+				else
+					add_page(cap, PAGER_FLEX, PAGER_TONE, (uint16_t)rate, 0xFF, "");
 				continue;
 			}
-			if (!len || mw1 >= 88u)
-				continue;
-			mw2 = mw1 + len - 1u;
-			if (mw2 >= 88u)
-				continue;
-			if (type == 5u || type == 6u)
-				flex_alpha(ph, mw1, mw2, cap, (uint16_t)rate);
+			if (type == 5u)
+				n = (viw >> 14) & 0x7Fu;         // words, with the header
 			else if (type == 3u || type == 4u || type == 7u)
-				flex_num(ph, mw1, mw2, cap, (uint16_t)rate);
+				n = ((viw >> 14) & 7u) + 1u;     // the four bits above are a checksum
+			else
+				continue;                    // secure, binary, instructions: nothing to read
+			if (!n || first >= 88u || first + n - (two ? 1u : 0u) > 88u)
+				continue;
+			// the message's words one after the other: a long address has the first beside its vector
+			if (type == 5u)
+				flex_alpha(ph, two ? j + 1u : first, two ? first : first + 1u, n - 1u, cap, (uint16_t)rate);
+			else
+				flex_num(ph, two ? j + 1u : first, two ? first : first + 1u, n - 1u, type == 7u ? 10u : 2u, cap, (uint16_t)rate);
 		}
 	}
 
-	void flex_alpha(uint32_t *ph, unsigned mw1, unsigned mw2, uint32_t cap, uint16_t rate)
+	static const char *flex_figures(void) { return "0123456789 U -]["; }   // 12 (at the second space) fills the last word
+
+	void flex_short(uint32_t a, uint32_t b, uint32_t cap, uint16_t rate)
+	{
+		char t[9];
+		unsigned o = 0;
+
+		for (unsigned k = 0; k < 3u; k++, a >>= 4)
+			if ((a & 15u) != 12u)
+				t[o++] = flex_figures()[a & 15u];
+		if (b != 0xFFFFFFFFu)
+			for (unsigned k = 0; k < 5u; k++, b >>= 4)
+				if ((b & 15u) != 12u)
+					t[o++] = flex_figures()[b & 15u];
+		t[o] = 0;
+		pager_trim(t, &o);
+		add_page(cap, PAGER_FLEX, o ? PAGER_NUM : PAGER_TONE, rate, 0xFF, t);
+	}
+
+	// head: the header word (which part of a message this is); the text is in n words from `at` on, three letters each
+	void flex_alpha(const uint32_t *ph, unsigned head, unsigned at, unsigned n, uint32_t cap, uint16_t rate)
 	{
 		char t[PAGER_TEXT];
-		unsigned o = 0, i;
-		uint32_t w0 = ph[mw1];
-		uint8_t frag = (uint8_t)((w0 >> 11) & 3u), cont = (uint8_t)((w0 >> 10) & 1u);
-		bool skip = !(frag == 3u && !cont), done = false;
+		unsigned o = 0;
+		bool sign = ph[head] == 0xFFFFFFFFu || ((ph[head] >> 11) & 3u) == 3u;   // the first part starts with a signature, not a letter
 
-		for (i = mw1; i <= mw2 && !done; i++) {
-			uint32_t w = ph[i];
-			if (w == 0xFFFFFFFFu)
-				return;                  // a word the code could not put right
+		for (unsigned i = 0; i < n; i++) {
+			uint32_t w = ph[at + i];
+			bool lost = w == 0xFFFFFFFFu;        // a word the code could not put right: its letters are ?
 			for (unsigned k = 0; k < 3u; k++) {
-				uint8_t c;
-				if (i == mw1 && !k && skip)
-					continue;
-				c = (uint8_t)((w >> (7u * k)) & 0x7Fu);
-				if (c == 3u) {
-					done = true;
-					break;
-				}
-				if (c < 32u)
-					c = ' ';
-				if (c >= 'a' && c <= 'z')
-					c -= 32;
+				uint8_t c = (uint8_t)((w >> (7u * k)) & 0x7Fu);
+				if ((!i && !k && sign) || (!lost && c == 3u))
+					continue;                // 3 fills the rest
+				c = lost ? '?' : c < 32u || c == 127u ? ' ' : c >= 'a' && c <= 'z' ? (uint8_t)(c - 32u) : c;
 				if (o + 1u < sizeof t)
 					t[o++] = (char)c;
 			}
@@ -1011,31 +1081,31 @@ struct Pager {
 			add_page(cap, PAGER_FLEX, PAGER_ALPHA, rate, 0xFF, t);
 	}
 
-	void flex_num(uint32_t *ph, unsigned mw1, unsigned mw2, uint32_t cap, uint16_t rate)
+	// the figures: a first word, then n more from `at` on; `skip` bits before the first figure
+	void flex_num(const uint32_t *ph, unsigned head, unsigned at, unsigned n, unsigned skip, uint32_t cap, uint16_t rate)
 	{
-		static const char MAP[16] = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ' ', 'U', ' ', '-', ']', '[' };
 		char t[PAGER_TEXT];
-		unsigned o = 0, skip = 2u, nb = 0, val = 0;
+		unsigned o = 0, nb = 0, val = 0;
+		bool lost = false;
 
-		for (unsigned i = mw1; i <= mw2 && o + 1u < sizeof t; i++) {
-			uint32_t w = ph[i];
-			if (w == 0xFFFFFFFFu)
-				return;
-			for (unsigned k = 0; k < 21u && o + 1u < sizeof t; k++) {
+		for (unsigned i = 0; i <= n; i++) {
+			uint32_t w = ph[i ? at + i - 1u : head];
+			for (unsigned k = 0; k < 21u; k++) {
+				lost |= w == 0xFFFFFFFFu;
 				if (skip) {
 					skip--;
 					continue;
 				}
 				val |= ((w >> k) & 1u) << nb;
-				if (++nb == 4u) {
-					t[o++] = MAP[val & 15u];
-					nb = val = 0;
-				}
+				if (++nb < 4u)
+					continue;
+				if (o + 1u < sizeof t && (lost || val != 12u))
+					t[o++] = lost ? '?' : flex_figures()[val];
+				nb = val = 0;
+				lost = false;
 			}
 		}
 		t[o] = 0;
-		while (o > 1u && t[o - 1u] == '0')   // the rest of the words is padding
-			t[--o] = 0;
 		pager_trim(t, &o);
 		if (o)
 			add_page(cap, PAGER_FLEX, PAGER_NUM, rate, 0xFF, t);
@@ -1071,7 +1141,11 @@ struct Pager {
 			n = max;
 		}
 		for (uint32_t k = 0; k < n; k++) {
-			int16_t v = ring[out++ & (PAGER_RING - 1u)];
+			int32_t v = ring[out++ & (PAGER_RING - 1u)];
+			if (internal) {                  // the system's correction ends at 8 Hz (bass() in its driver/wire.c, y >> 9): a frame of
+				slow += v * 16 - (slow >> 13);   // mostly idle words has a level of its own, which four levels need. Down to a hertz here
+				v += slow >> 13;
+			}
 			samples++;
 			if (poc_on)
 				for (unsigned i = 0; i < 3u; i++)
@@ -1083,5 +1157,8 @@ struct Pager {
 		expire();
 	}
 };
+#ifdef __clang__
+#pragma clang attribute pop
+#endif
 
 #endif

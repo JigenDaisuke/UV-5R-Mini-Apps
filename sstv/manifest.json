@@ -1,7 +1,7 @@
 {
   "name": "SSTV",
   "title": "SSTV",
-  "version": "1.4",
+  "version": "1.6",
   "author": "@ok1cdj",
   "category": "Digital",
   "system": "1.0.22",
@@ -9,5 +9,5 @@
   "sources": ["sstv.c", "sstv_ble.c", "sstv_ble.h", "sstv_dac.h", "sstv_core.c", "sstv_core.h", "sstv_link.c", "sstv_link.h", "sstv_proto.h"],
   "picture": "sstv.png",
   "warning": "Beta. Without the wire tried on two NRFB radios with an IC-705, not yet on an NRF radio nor on a pass of the ISS.",
-  "news": "NO HARDWARE MODIFICATION NEEDED ANY MORE: works without the soldered wire. The sound is read from the output of the processor's DAC, as cvhviz found in Bandit. A/B twice shows the input and its level."
+  "news": "Works without the soldered wire on systems before RX AUDIO too (1.5 did not), and on newer ones uses the input the system picked. Settings are kept on older systems. A/B twice shows the input and its level."
 }

@@ -1,0 +1,27 @@
+# Sorts the issues by app and counts them for the Apps page of the firmware's site (.github/scripts/app-issues.mjs).
+name: App issues
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled, deleted, transferred]
+  schedule:
+    - cron: '43 5 * * *'      # what an event missed
+  workflow_dispatch:
+
+permissions:
+  contents: write             # the counts, on the branch "stats"
+  issues: write               # labels; closing a report that an app works
+
+concurrency:
+  group: app-issues
+  cancel-in-progress: false
+
+jobs:
+  count:
+    # the script's own labels start no new run (GITHUB_TOKEN); a person's do
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node .github/scripts/app-issues.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
