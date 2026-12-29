@@ -14,7 +14,7 @@
 #include "a2dp.h"
 #include "sbc.h"
 
-#define APP_VERSION "2.3"
+#define APP_VERSION "2.4"
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "AUDIO_On"
 #define APP_RESIDENT 1                   /* RAM of its own: it stays connected while other apps are open */
@@ -280,8 +280,11 @@ static void teardown(void)
 
 	s_live = false;
 	s_want = false;
-	if (!live) {                         /* Bluetooth was never taken: the phone's link is none of ours */
+	if (!live) {                         /* headphones were never asked for, but the app's RAM came from Bluetooth, which stopped for it */
 		W = 0;
+		BT_ClassicLink(0, 0);            /* the RAM goes back */
+		if (BT_Raw(true))                /* and it starts again: the phone's link stays if it is wanted, else it ends here */
+			BT_Raw(false);
 		return;
 	}
 	gBtRaw.spare[0] = 0;
