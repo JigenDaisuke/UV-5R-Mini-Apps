@@ -8,6 +8,5 @@
   "source": "railroad.c",
   "picture": "railroad.png",
   "needs": "SYS_Feature",
-  "system": "1.0.22",
-  "warning": "New: tested with a simulated receiver on a PC, not on a radio yet."
+  "system": "1.0.22"
 }
