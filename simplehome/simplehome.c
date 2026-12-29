@@ -128,12 +128,15 @@ enum { AT_HOME, AT_MENU, AT_PICK };
 static const MenuFeature_t    *s_menu;       /* 0: an older system, MENU leaves the app */
 static const StorageFeature_t *s_store;
 static uint8_t s_rows[ROWS_MAX], s_n;        /* the chosen ones */
+static uint8_t s_ids[ROW_SCAN];              /* the settings with choices or steps, in the menu's order: read once, a pass over the menu takes a while */
+static int     s_ids_n;
 static uint8_t s_opt;                        /* the OPT_ ones that are on: bit 0 the first */
 static bool opt(int code) { return s_opt >> (code - OPT_NO_VM) & 1u; }
 static int     s_at, s_sel, s_edit, s_scanning, s_dirty;
 
 static int chosen(int code);
 static int offer(int k);
+static void read_menu(void);
 
 static bool same(const char *a, const char *b)
 {
@@ -147,13 +150,20 @@ static bool same(const char *a, const char *b)
 static void defaults(void)
 {
 	static const char *const WANT[] = { "VOLUME", "SQUELCH", "RX TONE", "TX TONE", "TX POWER", "AUTO LOCK" };
+	uint8_t at[sizeof WANT / sizeof WANT[0]] = { 255, 255, 255, 255, 255, 255 };
 	SetRow_t r;
 
 	s_n = 0;
-	for (unsigned w = 0; w < sizeof WANT / sizeof WANT[0] && s_menu; w++)
-		for (int k = 0, id; (id = offer(k)) >= 0 && id < ROW_SCAN; k++)
-			if (s_menu->get(id, &r) && same(r.name, WANT[w]) && chosen(id) < 0)
-				s_rows[s_n++] = (uint8_t)id;
+	for (int k = 0; k < s_ids_n; k++) {      /* one pass, each to its place: 255 is one that is not there */
+		if (!s_menu->get(s_ids[k], &r))
+			continue;
+		for (unsigned w = 0; w < sizeof WANT / sizeof WANT[0]; w++)
+			if (at[w] == 255u && same(r.name, WANT[w]))
+				at[w] = s_ids[k];
+	}
+	for (unsigned w = 0; w < sizeof WANT / sizeof WANT[0]; w++)
+		if (at[w] != 255u)
+			s_rows[s_n++] = at[w];
 	s_rows[s_n++] = ROW_SCAN;
 	s_rows[s_n++] = ROW_LOCK;
 	s_rows[s_n++] = ROW_APPS;
@@ -174,8 +184,10 @@ static void load(void)
 		s_n = 0;
 		for (unsigned i = 0; i < b[0]; i++)
 			s_rows[s_n++] = b[1u + i];
-	} else
+	} else {
+		read_menu();
 		defaults();
+	}
 }
 
 /* at most one save in 5 s: tried again from the tick until it is taken */
@@ -199,15 +211,23 @@ static int chosen(int code)
 	return -1;
 }
 
-/* the k-th of all there is to choose from: the settings with choices or steps, then the three actions and the options; -1 past it */
-static int offer(int k)
+static void read_menu(void)
 {
 	SetRow_t r;
 
-	for (int sec = 0; sec < s_menu->sections(); sec++)
+	s_ids_n = 0;
+	for (int sec = 0; s_menu && sec < s_menu->sections(); sec++)
 		for (int i = 0, id; (id = s_menu->row(sec, i)) >= 0; i++)
-			if (id < ROW_SCAN && s_menu->get(id, &r) && (r.kind == SETK_LIST || r.kind == SETK_STEP) && !k--)
-				return id;
+			if (id < ROW_SCAN && s_ids_n < ROW_SCAN && s_menu->get(id, &r) && (r.kind == SETK_LIST || r.kind == SETK_STEP))
+				s_ids[s_ids_n++] = (uint8_t)id;
+}
+
+/* the k-th of all there is to choose from: the settings with choices or steps, then the three actions and the options; -1 past it */
+static int offer(int k)
+{
+	if (k < s_ids_n)
+		return s_ids[k];
+	k -= s_ids_n;
 	return k <= OPT_DETAILS - ROW_SCAN ? ROW_SCAN + k : -1;
 }
 
@@ -297,7 +317,7 @@ static AppsResult_t menu_key(KEY_Code_t k)
 	else if (dir && n)
 		s_sel = (s_sel - dir + n) % n;           /* UP is the row above */
 	else if (k == KEY_VM && s_at == AT_MENU)
-		s_at = AT_PICK, s_sel = 0, s_edit = 0;
+		read_menu(), s_at = AT_PICK, s_sel = 0, s_edit = 0;
 	else if (k == KEY_ACT_MENU && s_at == AT_PICK) {
 		int code = offer(s_sel), i = chosen(code);
 		if (code >= OPT_NO_VM)
