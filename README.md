@@ -117,6 +117,7 @@ Most of these have only been tried on a PC and in an emulator. What was tried on
 | `needs` | a system function that an older system may not have (optional) |
 | `system` | the oldest system it installs on, "1.0.18" for example (optional). The site builds it only for that system and newer |
 | `classic` | `true`: it needs classic Bluetooth. The page then installs it only on a radio whose system has it (optional) |
+| `fmtx` | `true`: it can send out on the FM broadcast band. The card says so when the radio's system has that switched off (optional) |
 | `warning` | a warning on the card, with the same link format (optional) |
 | `quiet` | `true`: its keys leave dual watch alone, for games (optional) |
 | `id` | only for the apps that were part of the firmware once |
