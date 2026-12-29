@@ -14,7 +14,7 @@
 #include "a2dp.h"
 #include "sbc.h"
 
-#define APP_VERSION "2.2"
+#define APP_VERSION "2.3"
 #define APP_BT 1                         /* under BLUETOOTH */
 #define APP_NEEDS "AUDIO_On"
 #define APP_RESIDENT 1                   /* RAM of its own: it stays connected while other apps are open */
@@ -81,6 +81,8 @@ static void drain(void);
 static void radio_src(bool on);
 static void pump(void);
 static bool     s_on, s_redraw, s_in_drain;
+static bool     s_busy_bt;               /* Bluetooth could not be taken */
+static uint16_t s_tone = 1;             /* Hz; 1: a tune, 2: the radio's own sound (FM, wire, beeps), 0: silence (key 5 changes it) */
 static bool     s_classic;               /* the system has classic Bluetooth: without it only TO PHONE is here */
 static uint32_t s_nev, s_ncmd, s_t;
 static int      s_rc;
@@ -202,6 +204,8 @@ static void cfg_save(void);
 static void from_pair(Dev_t *d, const Pair_t *p);
 static void call_device(const Dev_t *d);
 
+static bool bt_begin(void);
+
 static void enter(void)
 {
 	if (s_live) {                        /* it ran on in the background: all is as it was */
@@ -220,8 +224,6 @@ static void enter(void)
 	s_classic = (BT_Caps() & BT_CAP_CLASSIC) != 0;
 	if (!s_classic)                      /* and BT_Raw is not to be called: it would take the phone's link */
 		return;
-	if (gBtRaw.acl)
-		return;
 	W = &s_work;
 	memset(W, 0, sizeof *W);
 	W->wire.d = W->d_wire;
@@ -230,6 +232,25 @@ static void enter(void)
 	W->fm.size = FM_RING;
 	W->beep.d = W->d_beep;
 	W->beep.size = AUX_RING;
+	cfg_load();
+	if (W->cfg.n && (APP_AtBoot(-1) & 2)) {   /* at power-on only: the last one; opening the app connects nothing */
+		Dev_t d;
+
+		from_pair(&d, &W->cfg.d[0]);
+		call_device(&d);
+	}
+}
+
+/* Classic Bluetooth takes the radio's one Bluetooth from the phone, so it starts only when headphones are picked or looked for: a
+ * phone that listens keeps its link while the app is open. */
+static bool bt_begin(void)
+{
+	if (s_live)
+		return true;
+	s_redraw = true;
+	s_busy_bt = gBtRaw.acl != 0;
+	if (!W || s_busy_bt)
+		return false;
 	gBtRaw.ver = 2;
 	gBtRaw.acl = hook_acl;
 	gBtRaw.evt = hook_evt;
@@ -240,8 +261,8 @@ static void enter(void)
 		gBtRaw.evt = 0;
 		gBtRaw.ver = 0;
 		gBtRaw.own = 0;
-		W = 0;
-		return;
+		s_busy_bt = true;
+		return false;
 	}
 	s_live = true;
 	gBtRaw.spare[0] = BT_KIND_PHONES;    /* the top bar shows headphones */
@@ -249,19 +270,20 @@ static void enter(void)
 	BTC_Init(&HOST, gRadioName, 0x001F00u);
 	BTC_Start();
 	BTC_Pairable(true);                  /* a PC or phone can pair from its side too */
-	cfg_load();
-	if (W->cfg.n && (APP_AtBoot(-1) & 2)) {   /* at power-on only: the last one; opening the app connects nothing */
-		Dev_t d;
-
-		from_pair(&d, &W->cfg.d[0]);
-		call_device(&d);
-	}
+	radio_src(s_tone == 2u);
+	return true;
 }
 
 static void teardown(void)
 {
+	bool live = s_live;
+
 	s_live = false;
 	s_want = false;
+	if (!live) {                         /* Bluetooth was never taken: the phone's link is none of ours */
+		W = 0;
+		return;
+	}
 	gBtRaw.spare[0] = 0;
 	gBtRaw.links = 0;
 	if (!W)
@@ -297,7 +319,7 @@ static void leave(void)
 		BTC_Search(false);
 	s_looking = false;
 	s_view = V_HOME;
-	if (s_live)
+	if (W)
 		cfg_save();                      /* the last chance: nothing is kept from the background */
 	if (s_live && (BTC_Linked() || s_want) && APP_Background(background))
 		return;
@@ -435,7 +457,7 @@ static void input_tick(void)
 
 static void radio_src(bool on)
 {
-	if (on && W) {
+	if (on && s_live && W) {
 		FMRX_Mirror(mirror_cb);
 		s_mir_on = true;
 		input_tick();
@@ -525,7 +547,6 @@ static void radio_block(int16_t *out)
 /* ---- the sound: a tone, in real time */
 static uint32_t s_t0, s_sent;            /* when streaming began, and the frames sent since */
 static uint32_t s_phase;
-static uint16_t s_tone = 1;             /* Hz; 1: a tune, 2: the radio's own sound (FM, wire, beeps), 0: silence (key 5 changes it) */
 static const uint16_t TUNE[] = { 262, 294, 330, 349, 392, 440, 494, 523, 494, 440, 392, 349, 330, 294 };   /* a C major scale up and down, 300 ms a note */
 static uint8_t  s_freq_seen;
 
@@ -777,6 +798,8 @@ static void from_pair(Dev_t *d, const Pair_t *p)
 
 static void call_device(const Dev_t *d)
 {
+	if (!bt_begin())
+		return;
 	W->cur = *d;
 	A2DP_SetMediaBuffer(W->media, sizeof W->media);
 	A2DP_SetWanted(BITPOOL[W->cfg.rate]);
@@ -810,6 +833,8 @@ static bool is_cur(const uint8_t *addr)
 
 static void search(void)
 {
+	if (!bt_begin())
+		return;
 	s_want = false;                      /* a search needs the radio to itself */
 	s_ndev = s_sel = 0;
 	s_view = V_PAIR;
@@ -861,8 +886,13 @@ static AppsResult_t key(KEY_Code_t k)
 			phone_toggle();
 		return k == KEY_ACT_EXIT ? APPS_EXIT : APPS_STAY;
 	}
-	if (!s_on)
+	if (!W)
 		return k == KEY_ACT_EXIT ? APPS_EXIT : APPS_STAY;
+	if (s_busy_bt) {                     /* any key: back to the list */
+		s_busy_bt = false;
+		s_drawn = 0;
+		return k == KEY_ACT_EXIT ? APPS_EXIT : APPS_STAY;
+	}
 	if (s_view == V_PAIR) {
 		if (k == KEY_ACT_EXIT)
 			search_close();
@@ -1068,9 +1098,10 @@ static AppsResult_t tick(bool full)
 		}
 		return APPS_STAY;
 	}
-	pump();
-	if (W && s_on)
+	if (s_live) {
+		pump();
 		source_tick();
+	}
 	if (s_view == V_PAIR && s_looking && SYSTEM_Ms() - s_look_t > 13000u) {   /* the search was refused or its end was lost */
 		s_looking = false;
 		s_redraw = true;
@@ -1083,7 +1114,7 @@ static AppsResult_t tick(bool full)
 		Clear(s_view == V_PAIR ? "PAIR NEW" : "AUDIO LINK", "");
 		s_drawn = s_view;
 	}
-	if (!s_on) {
+	if (!W || s_busy_bt) {
 		line(2, "NO BLUETOOTH", COLOR_WARN, false);
 		line(3, "ON THIS RADIO NOW", COLOR_WARN, false);
 	} else if (s_view == V_HOME)
