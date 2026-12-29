@@ -15,7 +15,8 @@
  * RADIO_Apply() is run once at 160.8 MHz, FM and narrow, so the system works out its thresholds and the filter; the chip's
  * squelch result (REG_0C bit 1) then decides, and the app only mutes the chip's audio (REG_47).
  *
- * Keys: 0-9 a channel (three digits, or fewer and a moment's wait), UP / DOWN the next one, * scan, stop, or on from a
+ * Keys: 0-9 a channel (three digits, or fewer and a moment's wait), UP / DOWN the next one, or which way the scan goes (and
+ * on from a signal it holds), * scan, stop, or on from a
  * signal, = held 1 s the monitor (squelch open until it is let go), EXIT back. PTT leaves and transmits on the selected
  * side as ever. */
 #include "app/userapp.h"
@@ -36,6 +37,7 @@ static uint8_t  s_ch;
 static uint16_t s_level, s_ms;
 
 #define SQ_SETTLE_MS 40u                 /* after tuning: the chip's answer is not believed yet */
+#define SQ_WAIT_MS   100u                /* the scan: strong enough, but the squelch is not open yet: up to this long */
 #define SQ_HANG_MS   100u                /* closed this long before the audio is muted */
 #define EQ_HOLD_MS   1000u               /* = down this long: monitor */
 #define SCAN_STAY_MS 3000u               /* after a signal: the answer comes on the same channel */
@@ -47,6 +49,7 @@ static uint16_t s_thr, s_bw, s_af;       /* REG_78 and REG_43 as the system set 
 static uint32_t s_tuned, s_heard, s_eq_at;   /* gAppsUptimeMs: when tuned, when a signal was last there, when = went down */
 static bool     s_open, s_eq, s_mon;     /* audio on; = is down; held long enough, monitoring */
 static bool     s_scan, s_hop, s_got;    /* scanning; between channels, silent; a signal was heard on this one */
+static bool     s_down;                  /* the scan goes down */
 static uint8_t  s_typed[3], s_typed_n;
 static uint32_t s_typed_at;
 static const LightFeature_t *s_light;
@@ -70,6 +73,19 @@ static uint8_t step(unsigned c, bool up)
 	return (uint8_t)c;
 }
 
+/* the channel and its frequency: all that changes from one channel of the scan to the next */
+static void draw_ch(void)
+{
+	char b[22], *o = Put(b, "AAR ");
+
+	for (unsigned i = 0, d = 100; i < 3u; i++, d /= 10u)
+		*o++ = !s_typed_n ? (char)('0' + s_ch / d % 10u) : i < s_typed_n ? (char)('0' + s_typed[i]) : '_';
+	*o = 0;
+	UI_PrintString(b, 22, 20, s_typed_n ? COLOR_WARN : COLOR_ACCENT, COLOR_BG, 2);
+	UI_FormatFreq(b, freq(s_ch));
+	UI_PrintString(b, 10, 44, COLOR_TEXT, COLOR_BG, 2);
+}
+
 static void draw(bool full)
 {
 	char b[22], *o;
@@ -80,13 +96,7 @@ static void draw(bool full)
 		UI_PrintString("0-9 UP DN   CHANNEL", 2, 104, COLOR_DIM, COLOR_BG, 1);
 		UI_PrintString("* SCAN / GO ON  EXIT", 2, 116, COLOR_DIM, COLOR_BG, 1);
 	}
-	o = Put(b, "AAR ");
-	for (unsigned i = 0, d = 100; i < 3u; i++, d /= 10u)
-		*o++ = !s_typed_n ? (char)('0' + s_ch / d % 10u) : i < s_typed_n ? (char)('0' + s_typed[i]) : '_';
-	*o = 0;
-	UI_PrintString(b, 22, 20, s_typed_n ? COLOR_WARN : COLOR_ACCENT, COLOR_BG, 2);
-	UI_FormatFreq(b, freq(s_ch));
-	UI_PrintString(b, 10, 44, COLOR_TEXT, COLOR_BG, 2);
+	draw_ch();
 	o = APPS_PutInt(b, (int)s_level / 2 - 160);
 	Put(o, " DBM");
 	UI_PrintPadded(b, 2, 70, COLOR_DIM, COLOR_BG, 13);
@@ -100,7 +110,7 @@ static void draw(bool full)
 	if (bars < 124)
 		ST7735S_FillRect((uint8_t)(2 + bars), 82, (uint8_t)(124 - bars), 8, COLOR_FAINT);
 	UI_PrintString("= MONITOR", 2, 93, s_mon ? COLOR_RX : COLOR_DIM, COLOR_BG, 1);
-	UI_PrintPadded(!s_sq ? "SQ0 NO SCAN" : !s_scan ? "" : s_hop ? "SCANNING" : "SCAN HOLDS", 62, 93,
+	UI_PrintPadded(!s_sq ? "SQ0 NO SCAN" : !s_scan ? "" : !s_hop ? "SCAN HOLDS" : s_down ? "SCAN DOWN" : "SCAN UP", 62, 93,
 	               !s_sq ? COLOR_DIM : s_hop ? COLOR_ACCENT : COLOR_RX, COLOR_BG, 11);
 }
 
@@ -135,11 +145,12 @@ static void tune(unsigned ch)
 static void hop(void)
 {
 	bool split = s_ch >= CH_SPLIT;
+	uint8_t lo = split ? CH_SPLIT : CH_FIRST, hi = split ? CH_LAST : CH_MAIN;
 
-	if (s_ch == (split ? CH_LAST : CH_MAIN))
-		s_ch = split ? CH_SPLIT : CH_FIRST;
+	if (s_down)
+		s_ch = s_ch == lo ? hi : (uint8_t)(s_ch - 1u);
 	else
-		s_ch++;
+		s_ch = s_ch == hi ? lo : (uint8_t)(s_ch + 1u);
 	if (s_open && s_light)
 		s_light->led(false, false);      /* * pressed on a signal */
 	s_hop = true;
@@ -205,8 +216,8 @@ static void scan_tick(void)
 	} else if (now - s_tuned >= SQ_SETTLE_MS) {
 		if (BK4819_ReadRegister(0x0C) & 0x0002u)
 			tune(s_ch);
-		else
-			hop();
+		else if (now - s_tuned >= SQ_WAIT_MS || (BK4819_ReadRegister(0x67) & 0x01FFu) < s_thr >> 8)
+			hop();                       /* REG_67 the level, REG_78's high byte the one that opens, both in half dB */
 	}
 }
 
@@ -244,7 +255,7 @@ static void enter(void)
 	s_light = (const LightFeature_t *)SYS_Feature(SYS_FEATURE_LIGHT, 1);
 	s_in = (const InputFeature_t *)SYS_Feature(SYS_FEATURE_INPUT, INPUT_FEATURE_REV);
 	s_ms = 0;
-	s_eq = s_mon = s_scan = false;
+	s_eq = s_mon = s_scan = s_down = false;
 	s_typed_n = 0;
 	begin();
 	tune(7);
@@ -273,8 +284,13 @@ static AppsResult_t key(KEY_Code_t k)
 	} else if (k == KEY_ACT_EXIT)
 		return APPS_EXIT;
 	else if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
-		s_scan = false;
-		tune(step(s_ch, k == KEY_ACT_UP));
+		if (!s_scan)
+			tune(step(s_ch, k == KEY_ACT_UP));
+		else {
+			s_down = k == KEY_ACT_DOWN;
+			if (!s_hop)                  /* between channels: the one it is on is looked at first, so none is left out */
+				hop();
+		}
 	} else if (k == KEY_STAR) {
 		if (s_scan && s_hop)
 			stay();
@@ -292,6 +308,7 @@ static AppsResult_t key(KEY_Code_t k)
 static AppsResult_t tick(bool full)
 {
 	bool was = s_open, mon = s_mon, hopping = s_hop, typing = s_typed_n != 0;
+	uint8_t ch = s_ch;
 	bool now = (s_ms = (uint16_t)(s_ms + APP_TICK_MS)) >= 250u;
 
 	if (gVfo.squelch != s_sq) {          /* changed while the app is open */
@@ -318,10 +335,12 @@ static AppsResult_t tick(bool full)
 	}
 	if (now || full || was != s_open || mon != s_mon || hopping != s_hop || typing != (s_typed_n != 0))
 		draw(full);
+	else if (ch != s_ch)                 /* the scan went on: every channel is shown, while the next one settles */
+		draw_ch();
 	return APPS_STAY;
 }
 
 /* _RX: a call on the selected side doesn't come over it. The scan needs that: the system's look at that side once a second
  * (RADIO_ProbePeek) would tune the chip away between two channels. */
 USER_APP_RX("RAILROAD", enter, key, tick, leave,
-	"0-9  CHANNEL\nUP/DN  NEXT ONE\n*  SCAN / GO ON\nHOLD =  MONITOR\nEXIT  LEAVE\nAAR 001-097, 107-196");
+	"0-9  CHANNEL\nUP/DN  NEXT, SCAN WAY\n*  SCAN / GO ON\nHOLD =  MONITOR\nEXIT  LEAVE\nAAR 001-097, 107-196");

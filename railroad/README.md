@@ -4,8 +4,8 @@ Listens to the analog VHF railroad channels of the Association of American Railr
 [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). Receive only. It is made after the firmware's WEATHER app
 and has the same screen, squelch and monitor.
 
-> **Not yet tried on a radio.** Version 1.0 was tested on a PC with a simulated receiver. It has not been built with the
-> radio's compiler yet.
+> Version 1.0. An early build has run on a radio; the current scan display and direction keys were tested on a PC with a
+> simulated receiver only.
 
 ## Channels
 
@@ -39,7 +39,7 @@ To remove it, hold EXIT on it in the radio's menu.
 | Key | What it does |
 | --- | --- |
 | `0`-`9` | go to a channel: three digits (`036`), or fewer and a wait of 1.5 seconds |
-| `UP` / `DOWN` | next or previous channel |
+| `UP` / `DOWN` | next or previous channel; while scanning, the direction of the scan (and on from a signal it is holding on) |
 | `*` | start the scan, stop it, or go on from a signal it is holding on |
 | `=` held 1 second | monitor: the squelch is open until you let go |
 | `EXIT` | cancel a number you are typing, or leave the app |
@@ -49,9 +49,11 @@ To remove it, hold EXIT on it in the radio's menu.
 ## Scan
 
 - The app opens scanning 001-097. Started from a splinter channel, the scan covers 107-196 instead.
+- It starts going up. `UP` and `DOWN` change the direction without stopping it; `*` stops it.
 - It is silent until the squelch opens, then plays that channel.
 - It stays for 3 seconds after the signal ends, to catch the reply.
-- One round of 001-097 should take 4 to 5 seconds.
+- Every channel is tuned in order, and shown as it is. One round of 001-097 should take 4 to 5 seconds.
+- Where the signal is strong enough but the squelch has not opened yet, it waits up to 0.1 seconds instead of 0.04.
 - It needs a squelch of 1 to 9. At 0 the squelch is always open, so the app shows `SQ0 NO SCAN`.
 
 ## Squelch and filter
