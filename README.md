@@ -21,6 +21,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [BITCHAT](bitchat) | the [Bitchat](https://github.com/permissionlesstech/bitchat) mesh over Bluetooth: public and private chats | Bluetooth |
 | [BREAKOUT](breakout) | a game | Games |
 | [CALC](calc) | a calculator | Tools |
+| [CALC RPN](calcrpn) | a scientific calculator in reverse Polish notation | Tools |
 | [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes; keeps your text | Digital |
 | [D-STAR](dstar) | **Tested on a real radio (NRFB V0.05).** D-STAR calls with voice, names and messages; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [DMR](dmr) | **Tested on real radios (NRF and NRFB V0.05); weak calls can be hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; **no voice on the speaker without the wire mod** | Listen |
