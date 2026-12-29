@@ -1,5 +1,5 @@
-// P25: P25 Phase 1 from the receive-audio wire. The BK4819's demodulated audio goes by a wire to the processor's pin 34 (PC6); the
-// system reads it 24 000 times a second in an interrupt (WIRE_Start); c4fm.c finds the frames, tsbk.c reads the control channel.
+// P25: P25 Phase 1 from the selected RX input. The system reads it 24 000 times a second
+// in an interrupt; c4fm.c finds the frames, tsbk.c reads the control channel.
 //
 // On the radio:  MENU listens on the side's frequency (again: stops)     1 scans the sites in systems.h, or what the sweep found
 //                2 sweeps 5 MHz up from the side's frequency             3 follows the strongest control channel found: each call
@@ -11,6 +11,7 @@
 //   t F SEC   follow the control channel on F (up to 600 s): @g lines for each call
 //   p         voice frames to the PC as they come (@a, 144 bits in hex, as sent), on / off       g  what was found
 //   v         the voice on the speaker on / off (on at the start; mbelib, ISC: MBELIB-COPYRIGHT)
+#define APP_VERSION "2.2"
 #define APP_MODE 1                                       // MODULATION offers it (system 1.0.11)
 #define APP_NEEDS "SYS_Feature"                          // the kept wire volume (and who talks: APP_ModeSay, 1.0.12)
 #include "app/userapp.h"
@@ -104,7 +105,7 @@ void C4FM_Voice(const uint8_t bits[18])
 	static const char H[] = "0123456789ABCDEF";
 	char b[44], *o = b;
 
-	if (s_play && !s_enc && s_vq) {
+	if (!wv_mute() && s_play && !s_enc && s_vq) {
 		if (s_vin - s_vout < VQ) {
 			for (unsigned i = 0; i < 18u; i++)
 				s_vq[s_vin % VQ][i] = bits[i];
@@ -296,7 +297,7 @@ static void decode_ms(uint32_t len)                      // the wire's samples t
 
 	cont_stop();
 	C4FM_Reset(s_rx);
-	if (!WIRE_Start(tap)) {
+	if (!wv_start(tap)) {
 		s_miss = 0xFFFFFFFFu;
 		return;
 	}
@@ -318,7 +319,7 @@ static bool cont_go(uint32_t f)                          // decoding on f from h
 	listen(f);
 	C4FM_Reset(s_rx);
 	if (!s_cont) {
-		if (!WIRE_Start(tap)) {
+		if (!wv_start(tap)) {
 			s_miss = 0xFFFFFFFFu;
 			return false;
 		}
@@ -671,6 +672,10 @@ static bool command(const char *s0)
 		return true;
 	}
 	case 'v':
+		if (wv_mute()) {
+			MON_Line("@v NO VOICE: NO WIRE MOD");
+			return true;
+		}
 		s_play = !s_play;
 		MON_Line(s_play ? "@v voice on" : "@v voice off");
 		return true;
@@ -818,7 +823,7 @@ static void vm_start(void)
 	VOICE_Reset(s_vroom);
 	vm_regs();
 	vm_open();
-	if (!WIRE_Start(tap)) {
+	if (!wv_start(tap)) {
 		vm_free();
 		RADIO_Apply();
 		return;
@@ -830,6 +835,8 @@ static void vm_start(void)
 
 static void enter(void)
 {
+	if (!gAppMode)
+		wc_open("P25", true);
 	wv_load("P25");
 	if (gAppMode) {                                       // as the main screen's mode
 		vm_start();
@@ -883,7 +890,7 @@ static void leave(void)
 static AppsResult_t key(KEY_Code_t k)
 {
 	if (k != KEY_ACT_EXIT)
-		wc_look(!s_on);
+		wc_look(!s_on && !s_wv_internal);
 	if (wv_key(k, s_on))
 		return APPS_STAY;
 	if (k == KEY_ACT_EXIT) {
@@ -973,10 +980,10 @@ static AppsResult_t tick(bool full)
 {
 	char b[40], *o = b;
 
-	if (wc_tick(!s_on))
+	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear("P25", wc_title());
+		Clear("P25", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	if (s_mode == 4u && s_rx)
@@ -1025,7 +1032,7 @@ static AppsResult_t tick(bool full)
 			PutInt(Put(PutInt(Put(b, "MSGS "), (int)gP25.msgs), " CALLS "), (int)gP25.grants);
 		break;
 	case 9:
-		PutInt(Put(Put(b, s_mode == 3u ? "5HOLD 6SKIP" : s_inv ? "*FLIPPED" : "*NORMAL"), "  7/8WIRE "), s_wv);
+		wv_line(s_wv_internal ? b : Put(b, s_mode == 3u ? "5HOLD 6SKIP  " : s_inv ? "*FLIPPED  " : "*NORMAL  "));
 		break;
 	default:
 		if (s_mode == 3u || s_mode == 4u) {
@@ -1052,4 +1059,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("P25", enter, key, tick, leave,
-            "MENU  LISTEN HERE\nUP/DN  TUNE\n1  SCAN AND SITES\n2  SWEEP 5 MHZ UP\n3  FOLLOW CALLS\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  WIRE VOLUME\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nNEEDS THE RX WIRE");
+            "MENU  LISTEN HERE\nUP/DN  TUNE\n1  SCAN AND SITES\n2  SWEEP 5 MHZ UP\n3  FOLLOW CALLS\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  WIRE LEVEL\n*  FLIP LEVELS\nEXIT  STOP/LEAVE\nVOICE ON THE SPEAKER\nNEEDS THE WIRE MOD");

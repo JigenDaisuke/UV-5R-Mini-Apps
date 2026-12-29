@@ -1,4 +1,4 @@
-// P25-P2: P25 Phase 2 from the receive-audio wire (see ../p25 for the wire). It reads a site's control channel, of either kind (Phase 1,
+// P25-P2: P25 Phase 2 from RX AUDIO (speech on WIRE). It reads a site's control channel, of either kind (Phase 1,
 // or Phase 2's own), goes to each call that is sent in Phase 2 and plays it. The scrambling of such a call is made from the site's
 // numbers, which the control channel says: so there is no listening to a voice channel alone, and no mode of the main screen.
 //
@@ -6,6 +6,7 @@
 //                5 holds the talkgroup, 6 skips it, 7 and 8 the wire's volume, EXIT stops, or leaves
 // From a PC (tools/radiomon.py `!app ...`): t F SEC  follow the control channel on F (10 Hz units; up to 600 s)      s  the totals
 //                                           d F SEC  the same, but stay on the control channel
+#define APP_VERSION "0.2"
 #define APP_NEEDS "SYS_Feature"
 #include "app/userapp.h"
 #include "app/monitor.h"
@@ -102,7 +103,7 @@ void P2_Control(const uint8_t *m, unsigned n)            // Phase 2's messages s
 
 void DV_Voice(const uint8_t *bits)
 {
-	if (!s_vq)
+	if (wv_mute() || !s_vq)
 		return;
 	if (s_vin - s_vout >= VQ) {
 		s_vlost++;
@@ -243,7 +244,7 @@ static bool tune(uint32_t f, unsigned to)                // reading f from here 
 		C4FM_Reset(s_rx);
 	s_to = (uint8_t)to;
 	if (!s_cont)
-		s_cont = WIRE_Start(tap);
+		s_cont = wv_start(tap);
 	if (!s_cont)
 		s_miss = 0xFFFFFFFFu;
 	return s_cont;
@@ -475,6 +476,7 @@ static bool command(const char *s0)
 // ---- on the radio ----
 static void enter(void)
 {
+	wc_open("P25-P2", true);
 	wv_load("P25-P2");
 	APP_HoldSaves(true);
 	APP_OwnSide();
@@ -516,7 +518,7 @@ static AppsResult_t key(KEY_Code_t k)
 	uint16_t tg = s_oncall ? s_c.tg : s_last_tg;
 
 	if (k != KEY_ACT_EXIT)
-		wc_look(!s_on);
+		wc_look(!s_on && !s_wv_internal);
 	if (wv_key(k, s_on))
 		return APPS_STAY;
 	if (k == KEY_ACT_EXIT) {
@@ -551,10 +553,10 @@ static AppsResult_t tick(bool full)
 {
 	char b[48], *o = b;
 
-	if (wc_tick(!s_on))
+	if (wc_tick(!s_on && !s_wv_internal))
 		full = true;
 	if (full) {
-		Clear("P25 PHASE 2", wc_title());
+		Clear("P25-P2", s_wv_busy ? "BUSY" : s_wv_internal ? (AUDIO_On() ? "TO PHONE" : "NO VOICE") : s_wc == WC_NONE ? wc_title() : "WIRE RX");
 		s_row = 0;
 	}
 	follow_turn(false);
@@ -597,7 +599,7 @@ static AppsResult_t tick(bool full)
 		}
 		break;
 	case 9:
-		PutInt(Put(b, "5HOLD 6SKIP 7/8WIRE "), s_wv);
+		wv_line(s_wv_internal ? b : Put(b, "5HOLD 6SKIP "));
 		break;
 	default: {
 		unsigned i = s_row - 4u;
@@ -614,4 +616,4 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("P25-P2", enter, key, tick, leave,
-            "TUNE TO THE CONTROL\nCHANNEL, THEN MENU\nUP/DN  TUNE\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  WIRE VOLUME\nEXIT  STOP/LEAVE\nNEEDS THE RX WIRE");
+            "TUNE TO THE CONTROL\nCHANNEL, THEN MENU\nUP/DN  TUNE\n5  HOLD THIS GROUP\n6  SKIP THIS GROUP\n7/8  WIRE LEVEL\nEXIT  STOP/LEAVE\nVOICE ON THE SPEAKER\nNEEDS THE WIRE MOD");

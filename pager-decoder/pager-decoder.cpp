@@ -1,17 +1,18 @@
 // PAGER: POCSAG (512, 1200, 2400 bits/s) and FLEX (1600, 3200, 6400 bits/s), receive only.
 //
-// Two ways in. POCSAG comes through the radio chip's own FSK modem (BK4819, FD6818): no wire, nothing to solder. The chip waits for the
-// preamble and hands over the bits after it; pager-decoder.hpp finds the sync word and the batches in them. FLEX needs the
-// receive-audio wire (PC6, pin 34; the system's sampler, WIRE_Start), and with it POCSAG can come that way too (key 1).
+// Two ways in. The usual one is the system's receive-audio input (RX AUDIO: the wire mod, or the internal input, nothing to solder): all three
+// POCSAG rates and FLEX are read at the same time, whichever way round they are sent. Where there is no such input (a system before
+// RX AUDIO without the wire, or something else has it) POCSAG comes through the radio chip's own FSK modem (BK4819, FD6818), one rate at a
+// time: the chip waits for the preamble and hands over the bits after it. Key 9 picks the modem by hand.
 //
 // On the radio:  MENU listens on the side's frequency (again: stops)     UP / DOWN tune (stopped: pages)
 //                1 both, 2 POCSAG only, 3 FLEX only                     4 / 6 older, newer page
-//                7 the chip modem's rate: 512, 1200, 2400, all in turn, kept    # clears the pages
+//                9 receive audio or the chip modem; 7 the modem's rate: 512, 1200, 2400, all in turn, kept    # clears the pages
 //                EXIT stops, or leaves
 // Or set MODULATION to POCSAG or FLEX and the main screen reads the pages on its frequency, saying each one in a line at the
 // bottom (APP_ModeSay), as other radios show who talks.
 // From the PC (radiomon `!app ...`), to try the chip's set-up on a signal:  f F  listen on F (10 Hz units)   x  stop   s  the counts
-//   r 0..3  the rate   v 0..7  REG_58's gain and bits 6-7   k 0/1  the receive filters off / on   o N  N x 10 Hz beside the frequency   d  the bytes as they come
+//   m 0/1  receive audio / the chip modem   r 0..3  the rate   v 0..7  REG_58's gain and bits 6-7   k 0/1  the receive filters off / on   o N  N x 10 Hz beside the frequency   d  the bytes as they come
 #include "app/userapp.h"
 extern "C" {                                             // the chip's header has no C++ guards of its own
 #include "driver/bk4819.h"
@@ -24,7 +25,7 @@ extern "C" {                                             // the chip's header ha
 #include "wirecheck.h"
 #include "pager-decoder.hpp"
 
-#define APP_VERSION "0.7"
+#define APP_VERSION "1.0"
 #define APP_MODES "POCSAG,FLEX"                          // MODULATION offers both (system 1.0.16): gAppModeIdx says which
 #define APP_NEEDS "SYS_Feature"                          // 1.0.22
 
@@ -33,9 +34,14 @@ void *malloc(size_t n);
 void free(void *p);
 }
 
+#ifndef SYS_FEATURE_RX_AUDIO
+#define APP_RxStart WIRE_Start
+#define APP_RxInternal() false
+#endif
+
 #define CHIP_FLAGS  (BK4819_INT_FSK_SYNC | BK4819_INT_FSK_FULL | BK4819_INT_FSK_RX_DONE)
 static Pager   *s_pager;
-static bool     s_on, s_run, s_vmode, s_wire, s_chip, s_no_path;
+static bool     s_on, s_run, s_vmode, s_wire, s_chip, s_no_path, s_modem;   // s_modem: the chip's modem picked by hand
 static uint32_t s_freq, s_next, s_seen, s_vm_ms, s_regs_ms, s_last_ms;
 static uint8_t  s_mode;                                  // 0 both, 1 POCSAG, 2 FLEX
 static uint8_t  s_row, s_sel;
@@ -362,15 +368,30 @@ static void stop(void)
 	s_run = false;
 }
 
+// the receive-audio input, if there is one to trust: an older system cannot tell PC6 with a wire from PC6 without
+static bool audio_start(void)
+{
+	if (s_modem)
+		return false;
+#ifdef SYS_FEATURE_RX_AUDIO
+	if (!APP_RxAudio() && s_wc != WC_WIRE && s_mode == 1u)
+		return false;
+#else
+	if (s_wc != WC_WIRE && s_mode == 1u)
+		return false;
+#endif
+	return APP_RxStart(tap);
+}
+
 static void start(uint32_t f)
 {
 	stop();
 	if (!s_pager)
 		return;
 	s_pager->init();
-	s_wire = s_mode == 1u ? false : WIRE_Start(tap);    // POCSAG alone uses the chip's modem alone
+	s_wire = audio_start();
 	listen(f);
-	if (s_mode == 2u && !s_wire) {                       // FLEX has no path without the wire
+	if (s_mode == 2u && !s_wire) {                       // FLEX needs audio
 		quiet();
 		s_no_path = true;
 		s_row = 0;
@@ -378,7 +399,7 @@ static void start(uint32_t f)
 		return;
 	}
 	s_no_path = false;
-	if (s_mode != 2u)
+	if (!s_wire)
 		chip_arm();
 	s_seen = 0;
 	s_next = 0;
@@ -416,13 +437,27 @@ static const char *kind_name(uint8_t kind)
 	return kind == PAGER_NUM ? "NUM" : kind == PAGER_TONE ? "TONE" : "ALPHA";
 }
 
+static char *cap_text(char *o, uint32_t v)               // a long FLEX address does not fit an int
+{
+	char d[10];
+	unsigned n = 0;
+
+	do
+		d[n++] = (char)('0' + v % 10u);
+	while (v /= 10u);
+	while (n)
+		*o++ = d[--n];
+	*o = 0;
+	return o;
+}
+
 static void vm_say(const PagerPage *pg)                  // 21 characters at most
 {
 	char b[24], *o = b;
 	unsigned i = 0;
 
 	o = Put(o, pg->proto == PAGER_FLEX ? "FLX " : "POC ");
-	o = PutInt(o, (int)pg->cap);
+	o = cap_text(o, pg->cap);
 	if (pg->text[0]) {
 		*o++ = ' ';
 		while (i < 8u && pg->text[i] && o < b + 21)
@@ -442,7 +477,7 @@ static void vm_tick(bool run)
 		return;
 	age();
 	if (s_wire)
-		s_pager->poll(s_mode != 2u, s_mode != 1u, 256u);
+		s_pager->poll(s_mode != 2u, s_mode != 1u, 0);
 	chip_poll();
 	if (s_pager->seq != s_seen) {
 		const PagerPage *pg = &s_pager->page[0];
@@ -467,15 +502,15 @@ static void vm_start(void)
 	s_chip_syncs = 0;
 	s_last_ms = ms();
 	s_regs_ms = ms();
-	s_wire = s_mode == 1u ? false : WIRE_Start(tap);
+	s_wire = audio_start();
 	listen(APP_Vfo()->freq);
-	if (s_mode == 1u)
+	if (s_mode == 1u && !s_wire)
 		chip_arm();
-	if (!s_wire && s_mode == 2u) {                       // FLEX has no path without the wire
+	if (!s_wire && s_mode == 2u) {                       // FLEX needs audio
 		chip_off();
 		free(s_pager);
 		s_pager = 0;
-		APP_ModeSay("FLEX NEEDS THE WIRE", COLOR_WARN);
+		APP_ModeSay("RX AUDIO BUSY", COLOR_WARN);
 		RADIO_Apply();
 		return;
 	}
@@ -518,19 +553,17 @@ static void draw_row(void)
 	case 0: {
 		char *o = fq(b, s_run ? s_freq : APP_Vfo()->freq);
 		o = Put(o, s_run ? " RX" : " ST");
-		if (s_mode == 1u)
-			Put(o, " POC");
-		else if (s_mode == 2u)
-			Put(o, " FLX");
+		o = Put(o, s_mode == 1u || s_modem ? " POC" : s_mode == 2u ? " FLX" : s_run && !s_wire ? " POC" : " P+F");
+		Put(o, s_modem || (s_run && !s_wire) ? " CHIP" : APP_RxInternal() ? " INT" : " WIRE");
 		color = s_run ? COLOR_RX : COLOR_DIM;
 		break;
 	}
 	case 1:
 		if (pg) {
-			PutInt(Put(b, "CAP "), (int)pg->cap);
+			cap_text(Put(b, "CAP "), pg->cap);
 			color = COLOR_TEXT;
 		} else if (s_no_path && s_mode == 2u) {
-			Put(b, "FLEX NEEDS THE WIRE");
+			Put(b, "RX AUDIO BUSY");
 			color = COLOR_WARN;
 		} else {
 			Put(b, s_run ? "WAITING FOR PAGES" : "MENU: LISTEN");
@@ -578,7 +611,13 @@ static void draw_row(void)
 		}
 		break;
 	case 8: {                                            // the modem: its rate, preambles found, sync words found in them
-		char *o = Put(b, "7:");
+		char *o;
+		if (!s_modem && !s_chip) {                       // by receive audio: every rate at once
+			PutInt(Put(PutInt(Put(b, "ALL RATES SYN "), s_pager ? (int)s_pager->syncs : 0), " BAD "), s_pager ? (int)s_pager->bad : 0);
+			color = COLOR_DIM;
+			break;
+		}
+		o = Put(b, "7:");
 		o = s_chip_rate == CHIP_ALL ? Put(o, "ALL") : PutInt(o, CHIP_RATE[s_chip_rate]);
 		if (s_chip && s_pager)
 			PutInt(Put(PutInt(Put(o, " PRE "), (int)s_chip_syncs), " SYN "), (int)s_pager->chip.locks);
@@ -597,16 +636,16 @@ static void draw_row(void)
 
 static AppsResult_t tick(bool full)
 {
-	if (wc_tick(!s_on && s_mode != 1u))
+	if (wc_tick(!s_on && !s_modem && !APP_RxInternal()))
 		full = true;
 	if (full) {
-		Clear("PAGER", s_mode == 1u ? "RX ONLY" : wc_title());
+		Clear("PAGER", s_modem ? "RX ONLY" : APP_RxInternal() ? "INTERNAL" : wc_title());
 		s_row = 0;
 	}
 	if (s_run && s_pager && !s_vmode) {
 		age();
 		if (s_wire)
-			s_pager->poll(s_mode != 2u, s_mode != 1u, 256u);
+			s_pager->poll(s_mode != 2u, s_mode != 1u, 0);
 		chip_poll();
 		if (ms() - s_regs_ms >= 250u) {
 			s_regs_ms = ms();
@@ -633,7 +672,7 @@ static AppsResult_t tick(bool full)
 static AppsResult_t key(KEY_Code_t k)
 {
 	if (k != KEY_ACT_EXIT)
-		wc_look(!s_on && s_mode != 1u);
+		wc_look(!s_on && !s_modem && !APP_RxInternal());
 	if (k == KEY_ACT_EXIT) {
 		if (s_run)
 			stop();
@@ -672,11 +711,20 @@ static AppsResult_t key(KEY_Code_t k)
 		uint8_t m = k == KEY_1 ? 0u : k == KEY_2 ? 1u : 2u;
 		if (m != s_mode) {
 			s_mode = m;
+			if (m == 2u)
+				s_modem = false;
 			s_no_path = false;
 			s_wc_draw = s_wc == WC_NONE;               // the title says it for the modes that read the wire
 			if (s_run)
 				start(s_freq);
 		}
+	} else if (k == KEY_9) {
+		s_modem = !s_modem;
+		if (s_modem && s_mode == 2u)
+			s_mode = 0;                                  // the modem reads POCSAG only
+		if (s_run)
+			start(s_freq);
+		s_wc_draw = true;                                // the title
 	} else if (k == KEY_7) {
 		s_chip_rate = (uint8_t)((s_chip_rate + 1u) % 4u);
 		if (s_chip) {
@@ -732,6 +780,11 @@ static bool command(const char *s)
 		if (s_run)
 			start(s_freq);
 		break;
+	case 'm':
+		s_modem = v != 0;
+		if (s_run)
+			start(s_freq);
+		break;
 	case 'd':
 		s_dump = !s_dump;
 		break;
@@ -744,6 +797,12 @@ static bool command(const char *s)
 	o = PutInt(Put(o, " rate "), s_chip_rate);
 	o = PutInt(Put(o, " pre "), (int)s_chip_syncs);
 	o = PutInt(Put(o, " late "), (int)s_chip_late);
+	o = PutInt(Put(o, " audio "), s_wire);
+	if (s_pager && s_wire) {
+		o = PutInt(Put(o, " syncs "), (int)s_pager->syncs);
+		o = PutInt(Put(o, " wrong "), (int)s_pager->bad);
+		o = PutInt(Put(o, " lost "), (int)s_pager->dropped);
+	}
 	if (s_pager) {
 		const PagerChip &p = s_pager->chip;
 		o = PutInt(Put(o, " syn "), (int)p.locks);
@@ -760,9 +819,12 @@ static bool command(const char *s)
 
 static void enter(void)
 {
+	if (!gAppMode)
+		wc_open("PAGER", false);
 	s_pager = 0;
 	s_on = s_run = s_vmode = s_wire = s_chip = s_no_path = false;
-	s_mode = 1;                                          // POCSAG by the chip: 1 and 3 turn the wire's decoder on
+	s_mode = 0;                                          // everything
+	s_modem = false;
 	s_sel = 0;
 	s_seen = 0;
 	s_row = 0;
@@ -806,4 +868,4 @@ static void leave(void)
 }
 
 USER_APP_RX("PAGER", enter, key, tick, leave,
-            "POCSAG AND FLEX\nMENU  LISTEN/STOP\nUP/DN  TUNE/PAGE\n4 6  PAGE\n1  BOTH BY WIRE\n2  POCSAG\n3  FLEX\n7  RATE\n#  CLEAR\nEXIT  STOP/LEAVE\nFLEX NEEDS THE WIRE");
+            "POCSAG AND FLEX\nMENU  LISTEN/STOP\nUP/DN  TUNE/PAGE\n4 6  PAGE\n1 2 3  ALL/POCSAG/FLEX\n9  CHIP MODEM\n7  ITS RATE\n#  CLEAR\nEXIT  STOP/LEAVE");
