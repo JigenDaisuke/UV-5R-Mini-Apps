@@ -1,0 +1,12 @@
+{
+  "name": "NATO PHONETIC",
+  "title": "NATO PHONETIC",
+  "version": "1.0",
+  "system": "1.0.12",
+  "author": "@rpersion",
+  "category": "Tools",
+  "description": "Converts user text input to NATO phonetics.",
+  "source": "phonetic.c",
+  "picture": "phonetic.png",
+  "warning": "Experimental. Not tried on a radio."
+}
