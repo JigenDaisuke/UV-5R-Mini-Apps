@@ -54,6 +54,23 @@ export function count(issues) {
   return Object.fromEntries(Object.entries(apps).sort(([a], [b]) => a < b ? -1 : 1));
 }
 
+// The site counts an app put on a radio, and the thumbs tapped on its card, by the downloads of app-<name>.txt,
+// vote-up-<name>.txt and vote-down-<name>.txt in the release "installs" (the firmware's web/lib/installs.js, the same
+// name rule). -> the files not there yet
+export const slug = n => n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+export function missing(names, assets) {
+  const have = new Set(assets.map(a => a.name));
+  return [...['web', 'android', 'windows', 'mac', 'linux'].map(w => `use-${w}.txt`),
+    ...[...new Set([...names.values()])].flatMap(n => ['app-', 'vote-up-', 'vote-down-'].map(p => `${p}${slug(n)}.txt`))].filter(f => !have.has(f));
+}
+
+// the totals of one day, for the statistics page, and every file's count, a copy in case the release is ever lost
+export function day(assets) {
+  const sum = start => assets.filter(a => a.name.startsWith(start)).reduce((n, a) => n + a.download_count, 0);
+  const files = Object.fromEntries(assets.filter(a => a.download_count).map(a => [a.name.replace(/\.txt$/, ''), a.download_count]));
+  return { flashed: sum('new-'), updated: sum('update-'), apps: sum('app-'), files };
+}
+
 async function main() {
   const repo = process.env.GITHUB_REPOSITORY, api = async (path, method = 'GET', body) => {
     const r = await fetch(`https://api.github.com/repos/${repo}/${path}`, { method, body: body && JSON.stringify(body),
@@ -80,13 +97,30 @@ async function main() {
     console.log(`#${i.number}: ${add.join(', ')}`);
   }
   // how many radios: the downloads of the release "installs" (the firmware's web/lib/installs.js)
-  const files = Object.fromEntries(((await api('releases/tags/installs'))?.assets || []).map(a => [a.name.replace(/\.txt$/, ''), a.download_count]));
-  const text = JSON.stringify({ installs: files, apps: count(all) }, null, 1) + '\n', content = Buffer.from(text).toString('base64');
+  const release = await api('releases/tags/installs'), assets = release?.assets || [];
+  for (const name of release ? missing(names, assets) : []) {
+    const r = await fetch(`https://uploads.github.com/repos/${repo}/releases/${release.id}/assets?name=${name}`, { method: 'POST', body: '1\n',
+      headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, 'Content-Type': 'text/plain', 'User-Agent': 'app-issues' } });
+    if (!r.ok) throw new Error(`upload ${name}: ${r.status} ${await r.text()}`);
+    console.log('new tally file', name);
+    await new Promise(done => setTimeout(done, 1000));      // GitHub limits how fast files are added
+  }
+  const files = Object.fromEntries(assets.map(a => [a.name.replace(/\.txt$/, ''), a.download_count]));
+  const text = JSON.stringify({ installs: files, names: Object.fromEntries([...names.values()].map(n => [slug(n), n])), apps: count(all) }, null, 1) + '\n', content = Buffer.from(text).toString('base64');
   if (!await api('git/ref/heads/stats')) {        // a branch of its own, with nothing else in it
     const tree = await api('git/trees', 'POST', { tree: [{ path: 'issues.json', mode: '100644', type: 'blob', content: text }] });
     const c = await api('git/commits', 'POST', { message: 'issues by app', tree: tree.sha, parents: [] });
     await api('git/refs', 'POST', { ref: 'refs/heads/stats', sha: c.sha });
     return;
+  }
+  // the history: today's totals, one entry a day
+  const kept = await api('contents/history.json?ref=stats');
+  const history = kept ? JSON.parse(Buffer.from(kept.content, 'base64').toString()) : {};
+  const today = new Date().toISOString().slice(0, 10), now = day(assets);
+  if (assets.length && JSON.stringify(history[today]) !== JSON.stringify(now)) {
+    history[today] = now;
+    await api('contents/history.json', 'PUT', { message: 'counts of the day', branch: 'stats',
+      content: Buffer.from(JSON.stringify(history, null, 1) + '\n').toString('base64'), ...(kept ? { sha: kept.sha } : {}) });
   }
   const old = await api('contents/issues.json?ref=stats');
   if (old && Buffer.from(old.content, 'base64').toString() === text) return;

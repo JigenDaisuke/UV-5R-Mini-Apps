@@ -5,7 +5,7 @@ on:
   issues:
     types: [opened, edited, closed, reopened, labeled, unlabeled, deleted, transferred]
   schedule:
-    - cron: '43 5 * * *'      # what an event missed
+    - cron: '43 * * * *'      # hourly: the thumbs and counts, and what an event missed
   workflow_dispatch:
 
 permissions:
