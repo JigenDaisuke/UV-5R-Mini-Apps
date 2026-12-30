@@ -60,9 +60,13 @@ export function count(issues) {
 export const slug = n => n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 export function missing(names, assets) {
   const have = new Set(assets.map(a => a.name));
-  return [...['web', 'android', 'windows', 'mac', 'linux'].map(w => `use-${w}.txt`),
+  return [...['web', 'android', 'windows', 'mac', 'linux'].map(w => `use-${w}.txt`), ...SOURCES.map(w => `from-${w}.txt`),
     ...[...new Set([...names.values()])].flatMap(n => ['app-', 'vote-up-', 'vote-down-'].map(p => `${p}${slug(n)}.txt`))].filter(f => !have.has(f));
 }
+
+// the sources of visitors: SOURCES of the firmware's web/lib/installs.js
+const SOURCES = ['facebook', 'instagram', 'reddit', 'youtube', 'github', 'google', 'bing', 'duckduckgo', 'chatgpt', 'claude',
+  'gemini', 'copilot', 'perplexity', 'twitter', 'discord', 'direct', 'other'];
 
 // the totals of one day, for the statistics page, and every file's count, a copy in case the release is ever lost
 export function day(assets) {
