@@ -1,0 +1,12 @@
+{
+  "name": "TORCH MORSE",
+  "title": "TORCH MORSE",
+  "version": "1.2",
+  "system": "1.0.12",
+  "author": "@rpersion",
+  "category": "Tools",
+  "description": "Uses radio torch LED to transmit text in Morse code.",
+  "source": "torch_morse.c",
+  "picture": "torch_morse.png",
+  "warning": "Experimental. Not tried on a radio."
+}
