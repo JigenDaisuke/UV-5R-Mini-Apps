@@ -3,8 +3,15 @@
  *
  * It is a home screen (APP_HOME, docs/HOME-APPS.md): set as HOME APP it opens at power-on and never leaves by itself.
  * No VFO, no A/B, no dual watch (an app with the receiver to itself: dual watch waits while it is open), no menu.
- * The owner's PIN (4 digits, MENU on the main screen) opens its settings: the first and the last channel, a new PIN,
- * and the radio's own menu (leaving that menu comes back here, locked).
+ * The owner's PIN (4 digits, MENU on the main screen) opens its settings: the zone, the first and the last channel, a
+ * new PIN, and the radio's own menu (leaving that menu comes back here, locked).
+ *
+ * ZONE: all the memories, or one zone of the table the CPS or Codeplug Studio writes (store/zones.h; read here with the
+ * rules of ZONES_Check, as the ZONES app does, and never written). In a zone FIRST CH and LAST CH, and the number below
+ * the name, count the zone's filled channels: 1 is its first, whatever memory that is in. Each of the two, the memories
+ * and the zone, keeps a range of its own. The zone is known by its name and its place: moved in the table it is found by
+ * its name; renamed or taken out, the app says NO ZONE and steps nowhere until the owner picks another: it never opens up
+ * to all the memories by itself. The side's own zone (MENU, SCAN, ZONE) is not read and not changed.
  *
  * It guards against fingers, not against someone who knows the radio: EXIT held at power-on starts the normal screen
  * for that run, and the web page and CHIRP can program the radio over the cable as before.
@@ -29,25 +36,32 @@
 #include "driver/extflash.h"
 
 #define APP_HOME    1
-#define APP_VERSION "1.3"
+#define APP_VERSION "1.4"
 #define APP_AUTHOR  "@michalsiman"
 #define APP_SYSTEM  "1.0.26"
 #define APP_WARN    "Guards against fingers only: EXIT held at power-on starts the normal screen. Keep the PIN."
 
 #define CHAR_W 6                         /* a letter of UI_PrintString at size 1 */
 
-/* ---- what is kept: the PIN, the range of channels (0-based), what shows below the name */
-#define KEY_REC 0x4C4B4532u              /* "LKE2" */
+/* ---- what is kept: the PIN, the range of channels (0-based), what shows below the name, the zone and its range */
+#define KEY_REC 0x4C4B4533u              /* "LKE3" */
+#define KEY_13  0x4C4B4532u              /* "LKE2", 1.2 and 1.3: Rec_t up to its text, spare where zone is (0) */
 #define KEY_OLD 0x4C4B4531u              /* "LKE1", 1.0 and 1.1: the PIN and the range only (Old_t) */
 #define TEXT_MAX 21u                     /* a line of the owner's text: a row of the screen */
+#define ZNAME_LEN 12u                    /* a zone's name */
+#define ZLAST_END (CHANNEL_COUNT - 1u)   /* zlast: up to the zone's last channel, also when the zone grows */
 enum { BELOW_NONE, BELOW_NUMBER, BELOW_TEXT, BELOWS };
 typedef struct {
 	uint8_t  pin[4];                     /* digits */
-	uint16_t first, last;
+	uint16_t first, last;                /* memories: the range while no zone is chosen */
 	uint8_t  below;                      /* BELOW_*: under the channel's name */
-	uint8_t  spare;
+	uint8_t  zone;                       /* 0 all channels, else the zone's place in the table, from 1 */
 	char     text[2][TEXT_MAX + 1u];     /* BELOW_TEXT: two lines, centered */
+	char     zname[ZNAME_LEN + 1u];      /* the zone's name when it was chosen */
+	uint16_t zfirst, zlast;              /* the range in the zone: its filled channels counted from 0; ZLAST_END its end */
 } Rec_t;
+#define LEN_13 offsetof(Rec_t, zname)
+_Static_assert(LEN_13 == 54u, "the start of Rec_t is 1.3's record");
 typedef struct {
 	uint8_t  pin[4];
 	uint16_t first, last;
@@ -58,7 +72,7 @@ static const StorageFeature_t *s_store;
 static Rec_t s_rec;
 static bool  s_dirty;
 
-enum { ST_MAIN, ST_PIN, ST_ADMIN, ST_NEWPIN, ST_AGAIN, ST_ABOUT, ST_EDIT };
+enum { ST_MAIN, ST_PIN, ST_ADMIN, ST_NEWPIN, ST_AGAIN, ST_ABOUT, ST_EDIT, ST_ZONES };
 static int      s_st;
 static uint8_t  s_in[4], s_in_n;         /* the digits typed */
 static uint8_t  s_new[4];                /* a new PIN, until it is typed again */
@@ -70,6 +84,10 @@ static bool     s_have;                  /* a PIN was chosen: the app is locked 
 static int      s_sel, s_num, s_num_n;   /* the settings' row; a channel number being typed */
 static int      s_state = -1;            /* receiving / sending, as drawn */
 static bool     s_full, s_draw, s_none;  /* s_none: no channel in the range has anything in it */
+static int      s_lo, s_hi;              /* the range as memories: from use_range(); s_hi < s_lo: none */
+static uint8_t  s_map[125];              /* in a zone: its filled channels, a bit each */
+static int      s_zn;                    /* and how many they are */
+static bool     s_gone;                  /* the zone chosen is not in the table any more */
 static char     s_big[14], s_small[2][TEXT_MAX + 1u];   /* as drawn */
 static TextEntry_t s_te;                 /* ST_EDIT: line s_line of the text, typed into s_ebuf */
 static char     s_ebuf[TEXT_MAX + 1u];
@@ -163,6 +181,19 @@ static bool valid(const uint8_t pin[4], uint16_t first, uint16_t last)
 	return first <= last && last < CHANNEL_COUNT && pin[0] <= 9 && pin[1] <= 9 && pin[2] <= 9 && pin[3] <= 9;
 }
 
+/* a record read: nothing in it out of bounds */
+static void tidy(void)
+{
+	s_rec.text[0][TEXT_MAX] = s_rec.text[1][TEXT_MAX] = 0;
+	s_rec.zname[ZNAME_LEN] = 0;
+	if (s_rec.below >= BELOWS)
+		s_rec.below = BELOW_NUMBER;
+	if (s_rec.zfirst > s_rec.zlast || s_rec.zlast > ZLAST_END) {
+		s_rec.zfirst = 0;
+		s_rec.zlast = ZLAST_END;
+	}
+}
+
 static bool load(void)
 {
 	Rec_t r;
@@ -170,9 +201,15 @@ static bool load(void)
 
 	if (s_store && s_store->load(KEY_REC, &r, sizeof r) == sizeof r && valid(r.pin, r.first, r.last)) {
 		s_rec = r;
-		s_rec.text[0][TEXT_MAX] = s_rec.text[1][TEXT_MAX] = 0;
-		if (s_rec.below >= BELOWS)
-			s_rec.below = BELOW_NUMBER;
+		tidy();
+		return true;
+	}
+	memset(&r, 0, sizeof r);             /* 1.2 and 1.3: no zone; kept, and saved the new way */
+	if (s_store && s_store->load(KEY_13, &r, LEN_13) == LEN_13 && valid(r.pin, r.first, r.last)) {
+		s_rec = r;
+		s_rec.zone = 0;
+		tidy();
+		s_dirty = true;
 		return true;
 	}
 	memset(&s_rec, 0, sizeof s_rec);
@@ -189,23 +226,180 @@ static bool load(void)
 	return false;
 }
 
-/* ---- the channel: always a memory in the range */
-static bool in_range(int ch) { return ch >= (int)s_rec.first && ch <= (int)s_rec.last; }
+/* ---- the zones: the table at external 0xC000 (store/zones.h), with the rules of ZONES_Check */
+#define ZONES_ADDR  0xC000u
+#define ZONES_NAMES (ZONES_ADDR + 0x200u)
+#define ZONES_BITS  (ZONES_ADDR + 0x400u)
+#define ZONES_MAX   24u
+
+static uint16_t crc16(uint16_t crc, const uint8_t *p, unsigned n)
+{
+	while (n--) {
+		crc ^= (uint16_t)(*p++ << 8);
+		for (int i = 0; i < 8; i++)
+			crc = (crc & 0x8000u) ? (uint16_t)((crc << 1) ^ 0x1021u) : (uint16_t)(crc << 1);
+	}
+	return crc;
+}
+
+/* 1 to 12 characters 0x20-0x7E, then only 00 */
+static bool name_good(const uint8_t *p)
+{
+	unsigned n = 0;
+
+	while (n < ZNAME_LEN && p[n] >= 0x20 && p[n] <= 0x7E)
+		n++;
+	if (!n)
+		return false;
+	for (; n < ZNAME_LEN; n++)
+		if (p[n])
+			return false;
+	return true;
+}
+
+/* how many zones there are; 0: no table, or one that fails a check */
+static unsigned zones_check(void)
+{
+	uint8_t b[64];
+	uint16_t crc, want;
+	unsigned count;
+
+	EXTFLASH_Read(ZONES_ADDR, b, sizeof b);
+	count = b[5];
+	if (b[0] != 'M' || b[1] != 'M' || b[2] != 'Z' || b[3] != '1' || b[4] != 1 || count > ZONES_MAX || b[6]
+	    || (unsigned)(b[8] | b[9] << 8) != CHANNEL_COUNT)
+		return 0;
+	want = (uint16_t)(b[62] | b[63] << 8);
+	crc = crc16(0, b, 62);
+	for (unsigned z = 0; z < count; z++) {
+		EXTFLASH_Read(ZONES_NAMES + 16u * z, b, 16);
+		if (!name_good(b))
+			return 0;
+		crc = crc16(crc, b, 16);
+	}
+	for (unsigned at = 0; at < 128u * count; at += sizeof b) {
+		EXTFLASH_Read(ZONES_BITS + at, b, sizeof b);
+		if ((at & 64u) && ((b[60] & 0x80u) || b[61] || b[62] || b[63]))
+			return 0;                    /* past channel 999 */
+		crc = crc16(crc, b, sizeof b);
+	}
+	return crc == want ? count : 0;
+}
+
+/* zone z's name (z from 1) */
+static void zone_name(unsigned z, char name[ZNAME_LEN + 1u])
+{
+	EXTFLASH_Read(ZONES_NAMES + 16u * (z - 1u), (uint8_t *)name, ZNAME_LEN);
+	name[ZNAME_LEN] = 0;
+}
+
+/* zone z's channels (z from 1) that have something in them, into map; how many */
+static int zone_map(unsigned z, uint8_t map[125])
+{
+	int n = 0;
+
+	EXTFLASH_Read(ZONES_BITS + 128u * (z - 1u), map, 125);
+	for (unsigned ch = 0; ch < CHANNEL_COUNT; ch++) {
+		Channel_t c;
+		uint8_t bit = (uint8_t)(1u << (ch & 7u));
+
+		if (!(map[ch >> 3] & bit))
+			continue;
+		if (CHANNEL_Load((uint16_t)ch, &c))
+			n++;
+		else
+			map[ch >> 3] &= (uint8_t)~bit;
+	}
+	return n;
+}
+
+/* where the owner's zone is now, from 1: at its place, or moved, under its name; 0: gone */
+static unsigned zone_find(void)
+{
+	unsigned count = zones_check();
+	char name[ZNAME_LEN + 1u];
+
+	if (s_rec.zone <= count) {
+		zone_name(s_rec.zone, name);
+		if (same(name, s_rec.zname))
+			return s_rec.zone;
+	}
+	for (unsigned z = 1; z <= count; z++) {
+		zone_name(z, name);
+		if (same(name, s_rec.zname))
+			return z;
+	}
+	return 0;
+}
+
+static bool in_map(int ch) { return s_map[ch >> 3] >> (ch & 7) & 1u; }
+
+/* the zone's filled channel number i (from 0), as a memory; i is below s_zn */
+static int zone_at(int i)
+{
+	int ch = 0;
+
+	while (ch < (int)CHANNEL_COUNT - 1 && (!in_map(ch) || i-- > 0))
+		ch++;
+	return ch;
+}
+
+/* the range as memories, s_lo to s_hi, from what is kept: at the start, and after each change of the zone or the range.
+ * The table and the memories are written by programming only, and the radio restarts after it. */
+static void use_range(void)
+{
+	unsigned z;
+
+	s_zn = 0;
+	s_gone = false;
+	if (!s_rec.zone) {
+		s_lo = s_rec.first;
+		s_hi = s_rec.last;
+		return;
+	}
+	s_lo = 0;
+	s_hi = -1;                           /* none, until the zone is found with a channel in the range */
+	if (!(z = zone_find())) {
+		s_gone = true;
+		return;
+	}
+	s_rec.zone = (uint8_t)z;
+	s_zn = zone_map(z, s_map);
+	if ((int)s_rec.zfirst < s_zn) {
+		s_lo = zone_at(s_rec.zfirst);
+		s_hi = zone_at((int)s_rec.zlast < s_zn ? (int)s_rec.zlast : s_zn - 1);
+	}
+}
+
+/* a memory's number as the owner counts it, from 1: in a zone, its place among the zone's filled channels */
+static int number(int ch)
+{
+	int n = 1;
+
+	if (!s_rec.zone)
+		return ch + 1;
+	for (int i = 0; i < ch; i++)
+		n += in_map(i);
+	return n;
+}
+
+/* ---- the channel: always a memory in the range, and in the zone if one is chosen */
+static bool in_range(int ch) { return ch >= s_lo && ch <= s_hi && (!s_rec.zone || in_map(ch)); }
 
 /* the next memory with something in it from ch in dir, round the range; false: none */
 static bool step(int ch, int dir)
 {
-	int n = (int)s_rec.last - (int)s_rec.first + 1;
+	int n = s_hi - s_lo + 1;
 
 	if (!in_range(ch))
-		ch = dir > 0 ? (int)s_rec.first - 1 : (int)s_rec.last + 1;
+		ch = dir > 0 ? s_lo - 1 : s_hi + 1;
 	for (int i = 0; i < n; i++) {
 		ch += dir;
-		if (ch > (int)s_rec.last)
-			ch = s_rec.first;
-		if (ch < (int)s_rec.first)
-			ch = s_rec.last;
-		if (APP_TuneChannel(ch))
+		if (ch > s_hi)
+			ch = s_lo;
+		if (ch < s_lo)
+			ch = s_hi;
+		if (in_range(ch) && APP_TuneChannel(ch))
 			return true;
 	}
 	return false;
@@ -280,9 +474,9 @@ static void pttid_text(char *t)
 }
 
 /* ---- the screens */
-static const char *const ROWS[] = { "FIRST CH", "LAST CH", "BELOW NAME", "LINE 1", "LINE 2", "CHANGE PIN", "ABOUT",
+static const char *const ROWS[] = { "ZONE", "FIRST CH", "LAST CH", "BELOW NAME", "LINE 1", "LINE 2", "CHANGE PIN", "ABOUT",
 	"RADIO MENU", "LOCK" };
-enum { ROW_FIRST, ROW_LAST, ROW_BELOW, ROW_LINE1, ROW_LINE2, ROW_PIN, ROW_ABOUT, ROW_MENU, ROW_LOCK, NROWS };
+enum { ROW_ZONE, ROW_FIRST, ROW_LAST, ROW_BELOW, ROW_LINE1, ROW_LINE2, ROW_PIN, ROW_ABOUT, ROW_MENU, ROW_LOCK, NROWS };
 static const char *const BELOW[] = { "NONE", "NUMBER", "TEXT" };
 
 /* ABOUT, for the owner only (behind the PIN: it says how to get past the lock): pages of 10 lines, "*" a heading */
@@ -297,6 +491,16 @@ static const char *const ABOUT[] = {
 	" WATCH OR MENU",
 	"VOLUME: THE KNOB",
 	"HOLD *: KEY LOCK",
+	"*ZONES",
+	"PICK ONE IN SETTINGS:",
+	" ONLY ITS CHANNELS",
+	"FIRST/LAST CH THEN",
+	" COUNT IN THE ZONE:",
+	" 1 IS ITS FIRST",
+	"NO ZONE: IT IS GONE",
+	" OR RENAMED, PICK ONE",
+	" AGAIN",
+	"",
 	"*HOME SCREEN",
 	"SET AS HOME APP, IT",
 	" OPENS AT POWER-ON",
@@ -371,14 +575,173 @@ static void draw_about(void)
 	}
 }
 
+/* ---- the list of zones (ST_ZONES): all channels, then each zone with a filled channel in it and how many it has */
+#define LIST_ROWS 9
+static uint8_t  s_zones, s_zread;        /* how many there are; how many were counted: one a tick when the list opens */
+static uint16_t s_count[ZONES_MAX];
+static uint8_t  s_row[ZONES_MAX + 1u];   /* the list: 0, then the zones' places */
+static int      s_rows, s_zsel, s_ztop;
+static int      s_typed;                 /* a 1 or 2 typed, which may become 10 to 24 */
+static uint32_t s_typed_at;
+
+static void zones_open(void)
+{
+	s_zones = (uint8_t)zones_check();
+	s_zread = 0;
+	s_row[0] = 0;
+	s_rows = 1;
+	s_zsel = s_ztop = 0;
+	s_typed = 0;
+	s_st = ST_ZONES;
+	s_full = true;
+}
+
+static void zones_move(int sel)
+{
+	s_zsel = sel;
+	if (s_zsel < s_ztop)
+		s_ztop = s_zsel;
+	if (s_zsel >= s_ztop + LIST_ROWS)
+		s_ztop = s_zsel - LIST_ROWS + 1;
+}
+
+static void zones_go(int zone)
+{
+	for (int i = 0; i < s_rows; i++)
+		if (s_row[i] == zone)
+			zones_move(i);
+}
+
+/* one zone more counted; after the last the list is there, on the zone in use */
+static void zones_count(void)
+{
+	uint8_t map[125];
+	int n = zone_map(s_zread + 1u, map);
+
+	s_count[s_zread++] = (uint16_t)n;
+	if (n)
+		s_row[s_rows++] = s_zread;
+	if (s_zread == s_zones) {
+		if (!s_gone)
+			zones_go(s_rec.zone);
+		s_draw = true;
+	}
+}
+
+/* the row under the cursor chosen: another zone starts with all of its channels, the same one keeps its range */
+static void zones_pick(void)
+{
+	unsigned z = s_row[s_zsel];
+
+	if (z && (z != s_rec.zone || s_gone)) {
+		zone_name(z, s_rec.zname);
+		s_rec.zfirst = 0;
+		s_rec.zlast = ZLAST_END;
+	}
+	if (z != s_rec.zone || s_gone)
+		s_dirty = true;
+	s_rec.zone = (uint8_t)z;
+	use_range();
+	s_st = ST_ADMIN;
+	s_full = true;
+}
+
+static void zones_key(KEY_Code_t k, int d)
+{
+	if (k == KEY_ACT_EXIT) {
+		s_st = ST_ADMIN;
+		s_full = true;
+	} else if (s_zread < s_zones)
+		return;                          /* still counting */
+	else if (d >= 0) {
+		if (s_typed) {
+			zones_go(s_typed * 10 + d);
+			s_typed = 0;
+		} else if ((d == 1 || d == 2) && s_row[s_rows - 1] >= d * 10) {
+			s_typed = d;
+			s_typed_at = gAppsUptimeMs;
+		} else
+			zones_go(d);
+	} else if (k == KEY_ACT_MENU)
+		zones_pick();
+	else if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
+		s_typed = 0;
+		zones_move((s_zsel + (k == KEY_ACT_UP ? s_rows - 1 : 1)) % s_rows);
+	}
+}
+
+/* "* 03 HILLS         12": the one in use marked, its filled channels at the right */
+static void zones_text(char *b, unsigned z)
+{
+	char *o = b;
+
+	*o++ = z == s_rec.zone && !s_gone ? '*' : ' ';
+	*o++ = ' ';
+	*o++ = (char)('0' + z / 10u);
+	*o++ = (char)('0' + z % 10u);
+	*o++ = ' ';
+	if (!z) {
+		Put(o, "ALL CHANNELS");
+		return;
+	}
+	zone_name(z, o);
+	o += len(o);
+	while (o < b + 18)
+		*o++ = ' ';
+	put3(o, s_count[z - 1u]);
+	for (int i = 0; i < 2 && o[i] == '0'; i++)
+		o[i] = ' ';
+}
+
+static void draw_zones(void)
+{
+	char b[24];
+
+	if (s_zread < s_zones) {
+		Print(2, "READING ZONES", COLOR_DIM);
+		return;
+	}
+	for (int r = 0; r < LIST_ROWS; r++) {
+		int i = s_ztop + r;
+
+		b[0] = 0;
+		if (i < s_rows)
+			zones_text(b, s_row[i]);
+		UI_PrintPadded(b, 2, (uint8_t)(16 + 11 * r), b[0] == '*' && i != s_zsel ? COLOR_RX : COLOR_TEXT,
+		               i == s_zsel ? COLOR_ACCENT : COLOR_BG, 21);   /* the cursor as in the ZONES app */
+	}
+	if (s_rows == 1) {
+		Print(2, s_zones ? "THE ZONES ARE EMPTY" : "NO ZONES IN THE RADIO", COLOR_DIM);
+		Print(3, "WRITE THEM WITH THE", COLOR_DIM);
+		Print(4, "CPS, CODEPLUG STUDIO", COLOR_DIM);
+	}
+	if (s_typed)
+		Put(PutInt(Put(b, "GO TO "), s_typed), "_");
+	Print(9, s_typed ? b : "MENU USE  EXIT BACK", s_typed ? COLOR_TEXT : COLOR_DIM);
+}
+
+/* FIRST CH and LAST CH as shown, from 1: in a zone, its own; the last no further than the zone's end */
+static int range_no(int row)
+{
+	int n;
+
+	if (!s_rec.zone)
+		return (row == ROW_FIRST ? s_rec.first : s_rec.last) + 1;
+	n = (row == ROW_FIRST ? s_rec.zfirst : s_rec.zlast) + 1;
+	return row == ROW_LAST && s_zn && n > s_zn ? s_zn : n;
+}
+
 static void draw_admin(void)
 {
 	for (int i = 0; i < NROWS; i++) {
 		char v[14] = "";
 		uint16_t c = i == s_sel ? COLOR_ACCENT : COLOR_TEXT;
-		int y = 17 + i * 11;
+		int y = 17 + i * 10;
+		bool warn = (i == s_sel && s_num_n) || (i == ROW_ZONE && s_rec.zone && s_gone);
 
-		if (i == ROW_BELOW)
+		if (i == ROW_ZONE)
+			copy(v, !s_rec.zone ? "ALL" : s_gone ? "NOT FOUND" : s_rec.zname, sizeof v);
+		else if (i == ROW_BELOW)
 			copy(v, BELOW[s_rec.below], sizeof v);
 		else if (i == ROW_LINE1 || i == ROW_LINE2) {   /* its start: 12 characters, "." if there is more */
 			const char *t = s_rec.text[i - ROW_LINE1];
@@ -391,12 +754,12 @@ static void draw_admin(void)
 				for (int k = 0; k < 3 - s_num_n; k++)
 					v[k] = '_';
 			} else
-				put3(v, (i == 0 ? s_rec.first : s_rec.last) + 1);
+				put3(v, range_no(i));
 		}
-		ST7735S_FillRect(0, (uint8_t)(y - 1), 128, 11, i == s_sel ? COLOR_BAR : COLOR_BG);
+		ST7735S_FillRect(0, (uint8_t)(y - 1), 128, 10, i == s_sel ? COLOR_BAR : COLOR_BG);
 		UI_PrintString(ROWS[i], 4, (uint8_t)y, c, i == s_sel ? COLOR_BAR : COLOR_BG, 1);
 		if (v[0])
-			UI_PrintString(v, (uint8_t)(124 - (int)len(v) * CHAR_W), (uint8_t)y, i == s_sel && s_num_n ? COLOR_WARN : COLOR_DIM,
+			UI_PrintString(v, (uint8_t)(124 - (int)len(v) * CHAR_W), (uint8_t)y, warn ? COLOR_WARN : COLOR_DIM,
 			               i == s_sel ? COLOR_BAR : COLOR_BG, 1);
 	}
 	UI_PrintString("EXIT LOCKS", 34, 118, COLOR_DIM, COLOR_BG, 1);
@@ -449,13 +812,16 @@ static bool look(void)
 	char big[14] = "", small[2][TEXT_MAX + 1u] = { "", "" }, num[4];
 	int ch = APP_Channel();
 
-	if (s_none) {
+	if (s_none && s_gone) {
+		copy(big, "NO ZONE", sizeof big);
+		copy(small[0], s_rec.zname, sizeof small[0]);
+	} else if (s_none) {
 		copy(big, "EMPTY", sizeof big);
 		copy(small[0], "NO CHANNEL", sizeof small[0]);
 	} else if (ch >= 0) {
 		const char *name = APP_ChannelName();
 
-		put3(num, ch + 1);
+		put3(num, number(ch));
 		if (s_rec.below == BELOW_NUMBER)
 			Put(Put(small[0], "CH "), num);
 		else if (s_rec.below == BELOW_TEXT) {
@@ -475,7 +841,7 @@ static bool look(void)
 	return true;
 }
 
-/* the name, and below it the number (small) or the owner's two lines (large if they fit), or nothing: then the name
+/* the name, and below it the number (size 2) or the owner's two lines (large if they fit), or nothing: then the name
  * a little lower */
 static void draw_main(void)
 {
@@ -483,7 +849,7 @@ static void draw_main(void)
 	bool empty = !s_small[0][0] && !s_small[1][0];
 
 	line(s_big, empty ? 40 : text ? 24 : 30, 4, COLOR_TEXT, SLOT_NAME);
-	line(s_small[0], text ? 62 : 72, text ? 2 : 1, text ? COLOR_TEXT : COLOR_DIM, SLOT_SMALL);
+	line(s_small[0], text ? 62 : 72, s_none ? 1 : 2, text ? COLOR_TEXT : COLOR_DIM, SLOT_SMALL);
 	line(s_small[1], 80, 2, COLOR_TEXT, SLOT_SMALL2);
 }
 
@@ -496,6 +862,7 @@ static void to_main(void)
 	s_big[0] = s_small[0][0] = s_small[1][0] = 0;
 	s_state = -1;
 	s_full = true;
+	s_look_ms = 500u;                    /* into the range (a new one, perhaps) before anything is shown */
 	if (s_dirty)
 		save();
 }
@@ -514,7 +881,9 @@ static void enter(void)
 	s_look_ms = 0;
 	s_sel = 0;
 	s_save_ms = 0;
-	if ((s_have = load())) {
+	s_have = load();
+	use_range();
+	if (s_have) {
 		to_main();
 		hold();
 	} else {
@@ -577,31 +946,33 @@ static void pin_done(void)
 	s_full = true;
 }
 
-/* a channel number typed in the settings (1-based on the screen) */
+/* a channel number typed in the settings (1-based on the screen): a memory's, or in a zone the zone's own */
 static void num_set(void)
 {
 	int ch = s_num - 1;
+	uint16_t *first = s_rec.zone ? &s_rec.zfirst : &s_rec.first, *last = s_rec.zone ? &s_rec.zlast : &s_rec.last;
 
 	s_num_n = 0;
-	if (ch < 0 || ch >= (int)CHANNEL_COUNT) {
+	if (ch < 0 || ch >= (s_rec.zone ? s_zn : (int)CHANNEL_COUNT)) {
 		RADIO_Beep(400, 120);
 		return;
 	}
 	if (s_sel == ROW_FIRST) {
-		s_rec.first = (uint16_t)ch;
-		if (s_rec.last < s_rec.first)
-			s_rec.last = s_rec.first;
+		*first = (uint16_t)ch;
+		if (*last < *first)
+			*last = *first;
 	} else {
-		s_rec.last = (uint16_t)ch;
-		if (s_rec.first > s_rec.last)
-			s_rec.first = s_rec.last;
+		*last = (uint16_t)ch;
+		if (*first > *last)
+			*first = *last;
 	}
+	use_range();
 	s_dirty = true;
 }
 
 static AppsResult_t admin_key(KEY_Code_t k, int d)
 {
-	if (d >= 0 && s_sel <= ROW_LAST) {
+	if (d >= 0 && (s_sel == ROW_FIRST || s_sel == ROW_LAST)) {
 		s_num = s_num_n ? s_num * 10 + d : d;
 		if (++s_num_n == 3)
 			num_set();
@@ -613,7 +984,9 @@ static AppsResult_t admin_key(KEY_Code_t k, int d)
 		s_num_n = 0;
 		s_sel = (s_sel + (k == KEY_ACT_UP ? NROWS - 1 : 1)) % NROWS;   /* UP is the row above */
 	} else if (k == KEY_ACT_MENU) {
-		if (s_sel == ROW_BELOW) {
+		if (s_sel == ROW_ZONE)
+			zones_open();
+		else if (s_sel == ROW_BELOW) {
 			s_rec.below = (uint8_t)((s_rec.below + 1u) % BELOWS);
 			s_dirty = true;
 		} else if (s_sel == ROW_LINE1 || s_sel == ROW_LINE2) {
@@ -693,6 +1066,9 @@ static AppsResult_t key(KEY_Code_t k)
 		else if (k == KEY_ACT_EXIT || k == KEY_ACT_MENU)
 			s_st = ST_ADMIN, s_full = true;
 		return APPS_STAY;
+	case ST_ZONES:
+		zones_key(k, d);
+		return APPS_STAY;
 	default:
 		return admin_key(k, d);
 	}
@@ -730,6 +1106,21 @@ static AppsResult_t tick(bool full)
 			wipe(s_line ? "LINE 2" : "LINE 1");
 		if (full || s_draw)
 			draw_edit();
+		s_draw = false;
+		return APPS_STAY;
+	}
+	if (s_st == ST_ZONES) {
+		if (full)
+			wipe("ZONE");
+		else if (s_zread < s_zones)
+			zones_count();               /* from the second tick on: READING ZONES is on the screen */
+		if (s_typed && gAppsUptimeMs - s_typed_at > 1500u) {
+			zones_go(s_typed);
+			s_typed = 0;
+			s_draw = true;
+		}
+		if (full || s_draw)
+			draw_zones();
 		s_draw = false;
 		return APPS_STAY;
 	}
