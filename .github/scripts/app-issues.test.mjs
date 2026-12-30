@@ -1,5 +1,5 @@
 // node .github/scripts/app-issues.test.mjs   (from the repository's root)
-import { appNames, sort, count } from './app-issues.mjs';
+import { appNames, sort, count, missing, day } from './app-issues.mjs';
 let bad = 0;
 const is = (got, want, what) => { const ok = JSON.stringify(got) === JSON.stringify(want); bad += !ok; console.log(ok ? 'ok   ' : 'FAIL ', what, ok ? '' : JSON.stringify(got)); };
 const names = appNames();
@@ -15,5 +15,7 @@ const i = (n, state, user, ...l) => ({ number: n, state, user: { login: user }, 
 is(count([i(1, 'open', 'a', 'app: DMR'), i(2, 'closed', 'a', 'app: DMR', 'bug'), i(3, 'open', 'b', 'app: DMR'), i(4, 'closed', 'a', 'app: DMR', 'works', 'NRF'), i(5, 'closed', 'a', 'app: DMR', 'works', 'NRF'),
   i(6, 'closed', 'a', 'app: DMR', 'works', 'NRFB'), i(7, 'closed', 'b', 'app: CALC', 'works', 'NRF'), i(8, 'open', 'c')]),
   { CALC: { open: 0, works: { NRF: 1 } }, DMR: { open: 2, works: { NRF: 1, NRFB: 1 } } }, 'the counts: open problems; people it works for, once for each radio');
+is(missing(new Map([['a', 'CW BEACON'], ['b', 'CW BEACON'], ['c', '2.4G FINDER']]), [{ name: 'app-cw-beacon.txt' }]), ['use-web.txt', 'use-android.txt', 'use-windows.txt', 'use-mac.txt', 'use-linux.txt', 'vote-up-cw-beacon.txt', 'vote-down-cw-beacon.txt', 'app-2-4g-finder.txt', 'vote-up-2-4g-finder.txt', 'vote-down-2-4g-finder.txt'], 'a tally file for each app that has none');
+is(day([{ name: 'new-nrf-v0.27.txt', download_count: 3 }, { name: 'again.txt', download_count: 9 }, { name: 'update-nrf.txt', download_count: 2 }, { name: 'app-dmr.txt', download_count: 4 }]), { flashed: 3, updated: 2, apps: 4, files: { 'new-nrf-v0.27': 3, again: 9, 'update-nrf': 2, 'app-dmr': 4 } }, 'the totals of a day');
 console.log(bad ? bad + ' FAILED' : 'app-issues: all passed');
 process.exit(bad ? 1 : 0);
