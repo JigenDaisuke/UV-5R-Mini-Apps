@@ -37,6 +37,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [MINES](mines) | a game | Games |
 | [MORSE KOCH](koch) | learn Morse by ear in guided lessons (Koch method) | Tools |
 | [NEAR RPTRS](nearby) | Find and scan nearby FM repeaters with Bluetooth and the [Android companion](https://mini5r.repeater-scores.app/#phone). | Listen |
+| [GMRS RPTRS](gmrs) | Nearby GMRS repeaters by distance, with scanning and the same [Android companion](https://mini5r.repeater-scores.app/#phone) as NEAR RPTRS. | Listen |
 | [NIGHT VISION](nightvision) | black background and crisp green text, with 100% active and 15% standby screen backlight; not optical night vision | Tools |
 | [NZ RPTRS](nzrptrs) | New Zealand repeaters, Auckland first: UP/DOWN step through them, each step tunes live with shift and tone | Tools |
 | [OK FREQS](okfreq) | Czech frequencies: calling, OK0 repeaters with shift and tone, shared channels, PMR446, air | Tools |

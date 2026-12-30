@@ -1,0 +1,18 @@
+{
+  "name": "GMRS RPTRS",
+  "title": "Nearby repeaters: GMRS",
+  "version": "1.0",
+  "category": "Listen",
+  "description": "Find nearby GMRS repeaters by distance, tune one or scan the list. Uses the same [free Android companion](https://mini5r.repeater-scores.app/#phone) as Nearby repeaters. Saved channels stay unchanged.",
+  "system": "1.0.25",
+  "sources": [
+    "nearby.c",
+    "nearby.h",
+    "protocol.c",
+    "skip.c",
+    "skip.h"
+  ],
+  "warning": "Requires Bluetooth and RS-NearRepeater 0.9.0 or later for Android. [Download and setup](https://mini5r.repeater-scores.app/#phone).",
+  "author": "@jnicola",
+  "picture": "gmrs.png"
+}
