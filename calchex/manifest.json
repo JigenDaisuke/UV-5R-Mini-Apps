@@ -1,0 +1,11 @@
+{
+  "name": "CALC HEX",
+  "title": "Calc Hex",
+  "version": "1.0",
+  "author": "@TrimbleSoftware",
+  "category": "Tools",
+  "description": "A programmer's calculator in reverse Polish notation with a three level stack, the sister of CALC RPN. Every result in hexadecimal, decimal, octal and binary at once. AND, OR, XOR, NOT, NAND, NOR, XNOR, shifts, rotates and MOD, in 8, 16 or 32 bits, signed or unsigned. Tap a number key for the digit, hold it for a function; * and then 1 to 6 are A to F. [Read the manual](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/blob/main/calchex/README.md).",
+  "system": "1.0.22",
+  "source": "calchex.c",
+  "picture": "calchex.png"
+}
