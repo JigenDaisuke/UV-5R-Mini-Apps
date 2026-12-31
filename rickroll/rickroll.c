@@ -4,6 +4,7 @@
  * transmission, and the next one follows. While it transmits the radio keeps 4, 6 and 0 for DTMF, so those work
  * while the melody is stopped; * and # are claimed and work all the time. */
 #include "app/userapp.h"
+#include "driver/bk4819.h"
 
 #define APP_NEEDS "RADIO_TxPitch"
 #define APP_SHORTCUTS "PLAY"
@@ -99,6 +100,27 @@ static uint16_t tone_hz(int note)
 	return HZ[m - HZ_LO];
 }
 
+/* The notes, to the chip. On the 0x4829 chip RADIO_TxPitch is reported silent on air (NRFB radios): it turns the
+ * transmit path off and on again for the speaker's copy. There the tones go out the way DTMF does (RADIO_TxTone, no
+ * local sound) and the two pitches are written over its pair. 0 Hz: that one silent. */
+static uint16_t tone_word(uint16_t hz)
+{
+	return (uint16_t)((uint32_t)hz * 10u + ((uint32_t)hz * 32444u + 50000u) / 100000u);
+}
+
+static void send(uint16_t hz1, uint16_t hz2)
+{
+	if (BK4819_ReadRegister(BK4819_REG_00) != BK4819_CHIP_4829) {
+		(void)RADIO_TxPitch(hz1, hz2);
+		return;
+	}
+	/* not in the tone mode: the start of a part, or after a DTMF key gave the microphone back */
+	if (BK4819_ReadRegister(BK4819_REG_30) != 0xC3FAu || !BK4819_ReadRegister(BK4819_REG_70))
+		(void)RADIO_TxTone(0, false);
+	BK4819_WriteRegister(BK4819_REG_71, tone_word(hz1));
+	BK4819_WriteRegister(BK4819_REG_72, tone_word(hz2));
+}
+
 /* The end of a part: the channel off, which ends the tone too. */
 static void stop_part(void)
 {
@@ -128,7 +150,7 @@ static bool key_up(void)
 		R.redraw = true;
 		return false;
 	}
-	(void)RADIO_TxPitch(0, 0);       /* the microphone out before the first note */
+	send(0, 0);                      /* the microphone out before the first note */
 	R.held = R.begun = false;
 	R.hz = 0;
 	R.active = true;
@@ -177,13 +199,13 @@ static void step(void)
 	if (s->note) {
 		R.hz = tone_hz(s->note);
 		R.hz2 = R.solo || !s->under ? 0 : tone_hz(s->under);
-		(void)RADIO_TxPitch(R.hz, R.hz2);
+		send(R.hz, R.hz2);
 		R.held = true;
 		R.next = R.step_end - GAP_MS;
 		if ((int32_t)(R.next - now) < 10)
 			R.next = now + 10;
 	} else {
-		(void)RADIO_TxPitch(0, 0);
+		send(0, 0);
 		R.held = false;
 		R.next = R.step_end;
 	}
@@ -384,10 +406,10 @@ static AppsResult_t tick(bool full)
 			R.redraw = true;
 		} else {
 			/* every tick: a DTMF key takes the tone generators, and this takes them back */
-			(void)RADIO_TxPitch(R.held ? R.hz : 0, R.held ? R.hz2 : 0);
+			send(R.held ? R.hz : 0, R.held ? R.hz2 : 0);
 			if ((int32_t)(gAppsUptimeMs - R.next) >= 0) {
 				if (R.held) {                /* the note's gate closes, the step goes on to its end */
-					(void)RADIO_TxPitch(0, 0);
+					send(0, 0);
 					R.held = false;
 					R.next = R.step_end;
 					R.redraw = true;
