@@ -5,6 +5,7 @@
 #include "app/monitor.h"
 #include "bt/bt.h"
 #include "driver/bk4819.h"
+#include "driver/irq.h"
 #include "driver/system.h"
 #include "radio/radio.h"
 #include "store/calib.h"
@@ -15,7 +16,8 @@
 #define START 432u                       // two voice units (360 ms) before keying
 #define GIVEUP_MS 700u                   // this long with nothing: the talker stopped
 #define MAX_MS 60000u                    // never keyed longer
-#define GAINS { 50, 72, 88, 99 }         // tone gain of -3 -1 +1 +3
+#define GAINS { 38, 61, 73, 86 }         // tone gain of -3 -1 +1 +3, from the curve measured on air
+#define TALK_MID_10HZ 405u               // the middle of the four levels above the carrier
 
 static const uint8_t SYNC[6] = { 0xFF, 0xF3, 0xF0, 0x00, 0x33, 0x00 };
 
@@ -131,7 +133,6 @@ const char *TALK_Send(void)
 	APP_OwnSide();                               // dual watch moves the radio between the sides
 	why = RADIO_TxRefusal();
 	S.power = gVfo.power;
-	gVfo.power = POWER_HIGH;
 	RADIO_Apply();
 	if (why || !RADIO_StartTx()) {
 		gVfo.power = S.power;
@@ -143,13 +144,31 @@ const char *TALK_Send(void)
 		S.old[i] = BK4819_ReadRegister(REG[i]);
 		BK4819_WriteRegister(REG[i], VAL[i]);
 	}
-	// the tone frozen: from here its gain is the frequency
+	// The tone frozen: from here its gain is the frequency. The chip does not reset the tone's phase, so its transmit
+	// side is switched off and on first: then the tone starts the same way every time, and 1.25 ms later it is at its
+	// peak (measured). A level only ever adds to the carrier, so the carrier goes down by the middle of the levels.
+	{
+		uint32_t f = (uint32_t)BK4819_ReadRegister(0x39) << 16 | BK4819_ReadRegister(0x38);    // as the radio tuned it
+		f -= TALK_MID_10HZ;
+		BK4819_WriteRegister(0x38, (uint16_t)f);
+		BK4819_WriteRegister(0x39, (uint16_t)(f >> 16));
+	}
 	BK4819_WriteRegister(0x72, 0);
+	BK4819_WriteRegister(0x70, 0);
+	BK4819_WriteRegister(0x71, 0);
+	BK4819_WriteRegister(0x30, 0);
+	SYSTEM_DelayUs(1000);
+	BK4819_WriteRegister(0x30, 0xC1FEu);
+	SYSTEM_DelayUs(3000);
+	{
+	const uint32_t irq = IRQ_Save();             // a later freeze is a different level
 	BK4819_WriteRegister(0x71, 10324u);
 	BK4819_WriteRegister(0x70, (uint16_t)(0x8000u | (uint32_t)g[1] << 8));
 	BK4819_WriteRegister(0x30, 0xC3FAu);
-	SYSTEM_DelayUs(400);
+	SYSTEM_DelayUs(1250);
 	BK4819_WriteRegister(0x71, 0);
+	IRQ_Restore(irq);
+	}
 	if (cable) {
 		MON_Event("msg", "on");              // the page holds the rest until it hears this
 		S.n = 0;
