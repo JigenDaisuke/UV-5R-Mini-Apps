@@ -1,4 +1,4 @@
-/* BEEP REPLY v1.9
+/* BEEP REPLY v2.0
  * Experimental RF app; test with a dummy load.
  * Vibe coded by Rostislav Persion 2026, seeplusplus@gmail.com
  */
