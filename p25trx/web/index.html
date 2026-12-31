@@ -1,0 +1,13 @@
+<p class="warn">It transmits at high power. Use a dummy load while testing, and only frequencies you are allowed to use.</p>
+<p><button id="hear" hidden>Listen on this phone</button></p>
+<p>The radio listens again as soon as you let go.</p>
+<button id="talk" disabled>Hold to talk</button>
+<p><meter id="level" min="0" max="12000" value="0"></meter></p>
+<p><label class="file">Send a sound file<input type="file" id="file" accept="audio/*"></label></p>
+<div class="ids">
+<label>NAC (hex)<input id="nac" maxlength="3" autocapitalize="characters" autocomplete="off"></label>
+<label>Talkgroup<input id="tg" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+<label>Radio ID<input id="src" inputmode="numeric" maxlength="8" autocomplete="off"></label>
+</div>
+<p id="status" role="status">Loading the voice encoder...</p>
+<p><small>Source and license (GPL-3.0): github.com/MegaTheLEGEND/UV-5R-Mini-Apps, folder p25trx/.</small></p>
