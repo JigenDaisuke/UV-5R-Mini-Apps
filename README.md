@@ -16,12 +16,14 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | App | What | Category |
 | --- | --- | --- |
 | [AES TEXT](aestext) | **Research only, for a dummy load.** Encrypted text in servers and channels | Digital |
+| [ACARS](acars) | aircraft ACARS messages on the VHF airband; receive only; needs 1.0.29 or the wire mod | Listen |
 | [ANTENNA](antenna) | antenna lengths for a frequency | Tools |
 | [APRS KISS](aprs_kiss) | bidirectional APRS KISS TNC over Bluetooth LE (aprs.fi, APRSdroid, Garmin Connect IQ) with 2 KB store-and-forward cache, TEL telemetry, background MODULATION mode, station list, messages and frequency presets | Bluetooth |
 | [BITCHAT](bitchat) | the [Bitchat](https://github.com/permissionlesstech/bitchat) mesh over Bluetooth: public and private chats | Bluetooth |
 | [BREAKOUT](breakout) | a game | Games |
 | [CALC](calc) | a calculator | Tools |
 | [CALC RPN](calcrpn) | a scientific calculator in reverse Polish notation | Tools |
+| [CALC HEX](calchex) | a programmer's calculator: hex, decimal, octal and binary at once, 8 to 32 bits | Tools |
 | [CW BEACON](cwbeacon) | a line of Morse, once or every few minutes; keeps your text | Digital |
 | [D-STAR](dstar) | **Tested on a real radio (NRFB V0.05).** D-STAR calls with voice, names and messages; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [DMR](dmr) | **Tested on real radios (NRF and NRFB V0.05); weak calls can be hard to understand.** Both time slots: color code, talkgroup, who talks, and the voice; text messages and trunked systems; receive only; **no voice on the speaker without the wire mod** | Listen |
@@ -36,6 +38,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
 | [MORSE KOCH](koch) | learn Morse by ear in guided lessons (Koch method) | Tools |
+| [NATO PHONETIC](nato_phonetic) | text you type, as NATO code words | Tools |
 | [NEAR RPTRS](nearby) | Find and scan nearby FM repeaters with Bluetooth and the [Android companion](https://mini5r.repeater-scores.app/#phone). | Listen |
 | [GMRS RPTRS](gmrs) | Nearby GMRS repeaters by distance, with scanning and the same [Android companion](https://mini5r.repeater-scores.app/#phone) as NEAR RPTRS. | Listen |
 | [NIGHT VISION](nightvision) | black background and crisp green text, with 100% active and 15% standby screen backlight; not optical night vision | Tools |
@@ -50,6 +53,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [SOFT TNC](softtnc) | a KISS TNC for APRS and packet radio (1200 Bd), over Bluetooth or the cable, that decodes the received sound in software; a [web page](https://uv5r-tnc.ok1cdj.com/) with a packet terminal; **no hardware modification needed** | Digital |
 | [SSTV](sstv) | pictures in Robot 36 and PD120, as sent by the ISS, on the display and over Bluetooth to a [web page](https://uv5r-sstv.ok1cdj.com/); tuning for the Doppler shift; receive only; **no hardware modification needed** | Digital |
 | [TONECALL](tonecall) | tone bursts for repeaters | Tools |
+| [TORCH MORSE](torch_morse) | text you type, sent in Morse with the flashlight | Tools |
 | [DECK](deck) | the radio run from a full screen page: frequency, signal graph, tuning, squelch, channels; the page cannot transmit | Tools |
 | [WEB DEMO](webdemo) | an example for app writers: an app with a [web page of its own](https://github.com/MegaTheLEGEND/Open-UV5R-Mini/blob/main/docs/WEB-APPS.md) in `web/` | Tools |
 | [YSF](ysf) | **Tested on a real radio (NRFB V0.05).** Yaesu System Fusion calls with voice (DN and VW); receive only; **no voice on the speaker without the wire mod** | Listen |
