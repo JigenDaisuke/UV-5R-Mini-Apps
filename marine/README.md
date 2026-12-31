@@ -3,16 +3,23 @@
 The VHF marine channels on the UV-5R Mini, ship and coast side, using the radio's squelch setting.
 An app for [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). The app's own channel screen is receive only.
 
-> **Status:** version 1.3 has passed a type check against the firmware headers and a simulation on a PC.
-> It has not yet been compiled for the radio or tried on one.
+> **Status:** Version 1.4 tested on real radio hardware "UV5RMINI NRF V0.26, Hardware:V1.0".
 
 ## What is new
 
-- **Hold `=` to monitor:** after 1 second the squelch opens and stays open until you let go. A shorter tap switches ship and coast.
-- The app follows the radio's squelch level, 0 to 9, instead of keeping the audio always on.
-- The radio sets the squelch thresholds for each marine frequency, so its calibration is used.
-- While squelched, the audio is muted, the green LED is off and the signal bar is gray.
-- Marine channels play in FM, even when the selected side is set to AM or USB.
+- **Scanning**, working like the [RAILROAD](../railroad) app's. The app now opens scanning, starting with channel 16.
+- `*` starts and stops the scan. **Channel 16 moved to MENU.**
+- While the app is open, calls on the radio's selected side do not come through.
+
+## Scan
+
+- It is silent until the squelch opens, then plays that channel.
+- It stays for 3 seconds after the signal ends, to catch the reply.
+- It goes up through the channels. `UP` and `DOWN` change the direction, or move on from a signal; `*` stops it.
+- It listens on the side shown, **SHIP** or **COAST**. To change it, tap `=` (this stops the scan), then press `*`.
+- It leaves out channel 70 (digital calling) and, on the coast side, 87 and 88 (AIS data).
+- It gives channel 16 no priority: a call on 16 is heard only when the scan reaches it.
+- It needs a squelch of 1 to 9. At 0 the squelch is always open, so the app shows `SQ0 NO SCAN`.
 
 ## Needs
 
@@ -27,17 +34,18 @@ An app for [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). Th
 4. Connect the radio by cable or Bluetooth, then click **Build and install**.
 
 On the radio it is under **MENU → APPS** as **MARINE**. If you have the original MARINE installed, check that this
-one replaced it (the app's version should read 1.3).
+one replaced it (the app's version should read 1.4).
 
 ## Keys
 
 | Key | What it does |
 | --- | --- |
-| `0` to `9` | two digits pick a channel (`06`, `16`, `72`) |
-| `UP` / `DN` | next or previous channel |
-| `*` | channel 16 |
-| `=`, tapped | switch between the ship and coast (shore) frequency, on release |
-| `=`, held 1 second | monitor: squelch open until you let go |
+| `0` to `9` | two digits pick a channel (`06`, `16`, `72`), or one and a wait of 1.5 seconds |
+| `UP` / `DN` | next or previous channel; while scanning, the direction of the scan |
+| `*` | start the scan, stop it, or go on from a signal |
+| `MENU` | channel 16, and stop scanning |
+| `=`, tapped | stop the scan and switch between the ship and coast (shore) frequency, on release |
+| `=`, held 1 second | stop the scan and monitor: squelch open until you let go |
 | `EXIT` | cancel a half-typed channel, or leave the app |
 | Flashlight key, held | help page |
 | `PTT` | leaves the app and transmits on the radio's selected side |
@@ -62,7 +70,7 @@ In the US, several channels (such as 22A) use the ship frequency only, but the a
 coast side. **For US working channels, leave the app on SHIP.** NOAA weather channels are not included.
 
 Channels 6, 8 to 17 and 67 to 77 have one frequency only. Tapping `=` there shows **NO SHORE FREQUENCY**; try channel
-20 to see the switch work. The app starts on channel 16.
+20 to see the switch work. The scan starts with channel 16.
 
 ## Transmitting
 
@@ -73,17 +81,10 @@ UV-5R Mini is not approved for transmitting on marine channels. Use a marine rad
 
 | Part | Detail |
 | --- | --- |
-| Thresholds | the app points the radio's settings at the marine frequency, calls `RADIO_Apply()` once, then puts them back |
+| Thresholds | the app points the radio's settings at 156.8 MHz, calls `RADIO_Apply()` once, then puts them back |
 | Detecting a signal | the BK4819 chip's squelch result (`REG_0C` bit 1) |
 | Muting | the chip's audio output (`REG_47`); the receiver stays on the channel |
 | Timing | 40 ms settle after a channel change; audio mutes 100 ms after the squelch closes |
-
-## Still to check on a radio
-
-- An empty channel is silent at your usual level, and a real signal opens it.
-- Weak voices are not chopped, and the noise at the end of a transmission is acceptable.
-- Holding `=` for 1 second opens the audio, letting go closes it, and a tap (under 1 second) switches sides.
-- Your normal frequency receives properly after you leave the app.
 
 ## License
 
