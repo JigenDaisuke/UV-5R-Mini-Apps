@@ -1,0 +1,13 @@
+{
+  "name": "MAXI HOME",
+  "title": "Maxi home screen",
+  "version": "1.1",
+  "author": "@JigenDaisuke",
+  "category": "Tools",
+  "description": "The normal screen in very large letters: channel name, frequency, zone, tone, squelch and signal bar. Green on receive, red on transmit. Can be the home screen (system 1.0.26). By IU8UUT. [Screenshots](https://github.com/JigenDaisuke/uv5r-maxi-home/blob/main/screens.png)",
+  "system": "1.0.26",
+  "source": "maxihome.c",
+  "picture": "maxihome.png",
+  "news": "The quick keys of the normal screen: hold # to scan, hold a digit or # then the key, A/B changes side.",
+  "warning": "Tried on two radios so far. No dual watch while it is the home screen."
+}
