@@ -34,6 +34,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [LOCKEE](lockee) | a radio locked to a few channels (children, a company, an event): channels and PTT only, a PIN for the owner; a home screen | Tools |
 | [M17](m17) | M17 calls with voice (Codec 2); receive only; **no voice on the speaker without the wire mod** | Listen |
 | [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
+| [MAXI HOME](maxihome) | the normal screen in very large letters, with its quick keys; a home screen | Tools |
 | [MDC ID](mdcid) | MDC1200 unit numbers; receive only | Digital |
 | [METRONOME](metronome) | 30 to 240 beats a minute | Tools |
 | [MINES](mines) | a game | Games |
@@ -159,4 +160,5 @@ the original repository. You may use, copy, change and share these apps, also in
 not sell them. This summary is not the licence; the text in [LICENSE.md](LICENSE.md) is.
 
 Third-party code keeps its own licence, for example mbelib (ISC, the `MBELIB-COPYRIGHT` file beside it),
+the letters in `maxihome/maxihome.c` (Barlow, SIL OFL 1.1, the `BARLOW-LICENSE` file beside it),
 `m17/codec2.c` (from Codec 2 by David Rowe, changed; LGPL 2.1, the `CODEC2-LICENSE` file beside it) and `flashmap/flashmap.c` (Armel F4HWN, Apache-2.0, as its header says).
