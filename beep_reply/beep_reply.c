@@ -1,11 +1,14 @@
-/* BEEP REPLY v1.9: T9 auto-advance after 1000 ms.
+/* BEEP REPLY v1.9
  * Experimental RF app; test with a dummy load.
- * Vibe coded by Rostislav Persion 2026
+ * Vibe coded by Rostislav Persion 2026, seeplusplus@gmail.com
  */
+ 
 #include "app/userapp.h"
+#include "driver/bk4819.h"
+#define APP_NEEDS "RADIO_TxPitch"
 #define APP_VERSION "1.9"
 #define DOT_MS 100u
-#define RF_TONE_2100 20u
+#define MORSE_HZ 2100u
 #define RX_MIN_MS 150u
 #define MAX_CALL 12u
 #define T9_TIMEOUT_MS 1000u
@@ -29,8 +32,27 @@ static const char *code_for(char c) {
     if(c>='0'&&c<='9') return morse[26+c-'0'];
     return "";
 }
+/* Same RF audio routing as RICKROLL, including the BK4829 workaround. */
+static uint16_t tone_word(uint16_t hz) {
+    return (uint16_t)((uint32_t)hz * 10u +
+        ((uint32_t)hz * 32444u + 50000u) / 100000u);
+}
+static void send_audio(uint16_t hz) {
+    if(BK4819_ReadRegister(BK4819_REG_00) != BK4819_CHIP_4829) {
+        (void)RADIO_TxPitch(hz, 0);
+        return;
+    }
+    if(BK4819_ReadRegister(BK4819_REG_30) != 0xC3FAu ||
+       !BK4819_ReadRegister(BK4819_REG_70))
+        (void)RADIO_TxTone(0, false);
+    BK4819_WriteRegister(BK4819_REG_71, tone_word(hz));
+    BK4819_WriteRegister(BK4819_REG_72, 0);
+}
 static void tone(bool on) {
-    if(tone_on!=on) { (void)RADIO_TxTone(RF_TONE_2100,on); tone_on=on; }
+    if(tone_on != on) {
+        tone_on = on;
+        send_audio(on ? MORSE_HZ : 0);
+    }
 }
 static void stop_tx(void) {
     tone(false);
@@ -53,7 +75,7 @@ static void begin_tx(void) {
         phase=IDLE; message="TX NOT READY"; redraw=true; return;
     }
     if(!RADIO_StartTx()) { phase=IDLE; message="TX REFUSED"; redraw=true; return; }
-    tone_on=false; char_pos=element_pos=0;
+    tone_on=false; send_audio(0); char_pos=element_pos=0;
     phase=TX_LEAD; stamp=gAppsUptimeMs;
     message="TX CALLSIGN"; redraw=true;
 }
@@ -146,6 +168,7 @@ static AppsResult_t tick(bool full) {
         else if(now-stamp>=150u) { phase=TX_MORSE; next_element(now); }
         break;
     case TX_MORSE:
+        if(RADIO_State()==RADIO_TX) send_audio(tone_on ? MORSE_HZ : 0);
         if(RADIO_State()!=RADIO_TX) listen("TX INTERRUPTED");
         else {
             const char *code=code_for(callsign[char_pos]);
