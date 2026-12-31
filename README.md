@@ -29,6 +29,7 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [DPMR](dpmr) | dPMR calls with voice; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [GLASS](glass) | hundreds of MHz on one screen; receive only | Listen |
 | [LEVEL](level) | signal levels, to compare antennas | Tools |
+| [MARCO POLO](marco_polo) | **Experimental; it answers by itself while open.** A two-way signal test between two radios, and an A/B antenna comparison | Tools |
 | [LOCKEE](lockee) | a radio locked to a few channels (children, a company, an event): channels and PTT only, a PIN for the owner; a home screen | Tools |
 | [M17](m17) | M17 calls with voice (Codec 2); receive only; **no voice on the speaker without the wire mod** | Listen |
 | [MATRIX DSP](matrix) | falling green characters with adjustable speed | Tools |
