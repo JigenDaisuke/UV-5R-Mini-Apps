@@ -6,7 +6,7 @@
 #include "app/userapp.h"
 #include "driver/bk4819.h"
 #define APP_NEEDS "RADIO_TxPitch"
-#define APP_VERSION "1.9"
+#define APP_VERSION "2.0"
 #define DOT_MS 100u
 #define MORSE_HZ 2100u
 #define RX_MIN_MS 150u
@@ -191,7 +191,7 @@ static AppsResult_t tick(bool full) {
         APPS_FormatMhz(freq, shown_freq);
         char *p=Put(label,"DELAY ");
         p=PutInt(p,delay_ms/1000); Put(p," SEC");
-        Clear("BEEP REPLY", "1.9 MONITOR");
+        Clear("BEEP REPLY", "2.0 MONITOR");
         Print(2,message,COLOR_TEXT);
         Print(3,call_len?callsign:"NO CALLSIGN",COLOR_ACCENT);
         Print(4,freq,COLOR_ACCENT);
