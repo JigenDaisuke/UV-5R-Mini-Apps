@@ -8,7 +8,8 @@
  * It works on the selected side: receiver, squelch, tones, PTT are the radio's own. No dual watch while a home app is open.
  * UP/DN channel or step; digits a channel (1-3, MENU sets a short one) or MHz (* the point); V/M channel or VFO; * the next zone;
  * A/B the other side; = monitor; MENU the radio's menu; * held the key lock. Held, or # (F) and then the key, as on the normal screen:
- * # held scan, 1 step, 2 A/B, 3 channel or VFO, 4 FREQ COPY, 5 SPECTRUM, 6 power, 7 the channel in the scan or out of it, 9 held monitor, 0 FM RADIO; F UP/DN squelch.
+ * # held scan, 1 step, 2 A/B, 3 channel or VFO, 4 FREQ COPY, 5 SPECTRUM, 6 power, 7 the channel in the scan or out of it,
+ * 8 the night colors and back, 9 held monitor, 0 FM RADIO; F UP/DN squelch.
  * While the scan is held on a channel, 0 takes that channel out of the scan for good and goes on. */
 #include "app/userapp.h"
 #include "radio/tones.h"
@@ -16,9 +17,11 @@
 #include "store/calib.h"
 #include "store/name.h"
 #include "store/channels.h"
+#include "driver/gpio.h"
+#include "board.h"
 
 #define APP_HOME 1
-#define APP_VERSION "1.4"
+#define APP_VERSION "1.5"
 #define APP_SYSTEM "1.0.26"
 
 typedef struct { uint16_t at; uint8_t w, h; int8_t x, y; uint8_t adv; } Glyph_t;
@@ -203,6 +206,19 @@ static uint8_t  s_n;
 enum { B_TOP, B_HEAD, B_BIG, B_FREQ, B_PILLS, B_METER, B_SCAN, BANDS };
 static uint32_t s_sum[BANDS];
 static bool     s_all;                   /* draw every band */
+static bool     s_night;                 /* amber on black, and the light low */
+
+/* at night every color is an amber as bright as it was: no blue and no white */
+static uint16_t shade(uint16_t c)
+{
+	unsigned r = c >> 11, g = c >> 6 & 31u, b = (c & 31u) * 3u / 4u;
+
+	if (!s_night)
+		return c;
+	r = r > g ? r : g;
+	r = r > b ? r : b;
+	return (uint16_t)(r << 11 | r * 7u / 8u << 5);
+}
 
 static void copy(char *d, const char *s, unsigned n)
 {
@@ -397,7 +413,7 @@ static void band(unsigned id, int y, int h)
 					row_bar(p, r, l);
 			}
 			for (int x = 0; x < 128; x++)
-				ST7735S_PushPixel(l[x]);
+				ST7735S_PushPixel(shade(l[x]));
 		}
 		ST7735S_End();
 	}
@@ -524,7 +540,7 @@ static void zone_next(void)
 }
 
 /* ---- the second job of a key: held, or after F */
-enum { ID_AB = 0, ID_SQUELCH = 5, ID_STEP = 7, ID_POWER = 14, ID_SCAN_ADD = 19, ID_BATTERY = 44 };   /* the menu's rows (app.c M_AB...): their numbers do not change */
+enum { ID_AB = 0, ID_SQUELCH = 5, ID_STEP = 7, ID_POWER = 14, ID_SCAN_ADD = 19, ID_BATTERY = 44, ID_BRIGHT = 62 };   /* the menu's rows (app.c M_AB...): their numbers do not change */
 
 static void note(const char *t)
 {
@@ -548,6 +564,40 @@ static void turn(int id, int dir, bool round)
 	(void)num(v, (unsigned)k, 1);
 	if (s_menu->put(id, v))
 		RADIO_Beep(400, 120);
+}
+
+/* ---- night: the app's own light and a byte of its own in the flash; the radio's settings stay as they are */
+#define NIGHT_KEY 0x4D584E31u            /* "MXN1" */
+static const LightFeature_t   *s_light;
+static const StorageFeature_t *s_store;
+static bool     s_lit;                   /* the light is set since the app opened */
+static uint8_t  s_save;                  /* tries left to keep it */
+static uint16_t s_save_ms;
+
+/* The light's level. Setting one turns the light on, so not while the radio has it off: then at the next key */
+static void light(void)
+{
+	static const uint8_t day[] = { 100, 50, 25, 10 };   /* the menu's BRIGHTNESS */
+	const GPIO_Port_t *p = GPIO_PIN_TO_PORT(PIN_LCD_BACKLIGHT);
+	uint32_t b = GPIO_PIN_TO_BIT(PIN_LCD_BACKLIGHT);
+	SetRow_t o;
+	int k = s_menu && s_menu->get(ID_BRIGHT, &o) && o.kind == SETK_LIST && o.a == 4 ? o.b & 3 : 0;
+
+	if (!s_light || !((p->OUT & b) || ((p->PU & b) && (p->PD & b))))   /* on, or dimmed (driver/backlight.c) */
+		return;
+	s_light->level(LIGHT_SCREEN, !s_night ? day[k] : k == 3 ? 5 : 10);
+	s_lit = true;
+}
+
+static void keep(void)                   /* one save in 5 s is taken: else again in a second */
+{
+	uint8_t n = s_night;
+
+	s_save_ms = 0;
+	if (s_save && (!s_store || s_store->save(NIGHT_KEY, &n, 1)))
+		s_save = 0;
+	else if (s_save)
+		s_save--;
 }
 
 static void scan_on(void)
@@ -623,6 +673,14 @@ static void second(int d)
 		scan_add(!(s_menu && s_menu->get(ID_SCAN_ADD, &o) && o.b == 1));
 		break;
 	}
+	case 8:
+		s_night = !s_night;
+		note(s_night ? "NIGHT" : "DAY");
+		s_all = true;
+		light();
+		s_save = 10;
+		keep();
+		break;
 	case 9: if (s_menu) s_menu->monitor(); break;
 	case 0: open_app("FM RADIO", "RADIO FM"); break;
 	default: RADIO_Beep(400, 120); break;
@@ -666,9 +724,9 @@ static void hold_tick(void)
 }
 
 /* ---- the screen */
-static void card(void)                   /* green with a signal, red while transmitting */
+static void card(void)                   /* green with a signal, red while transmitting; at night that one is the lighter */
 {
-	box(0, 14, 128, 84, 8, s_state ? mix(C_BG, s_state == 2 ? C_TX : C_RX, 1, 6) : C_CARD);
+	box(0, 14, 128, 84, 8, s_state ? mix(C_BG, s_state == 2 ? C_TX : C_RX, s_night && s_state == 2 ? 2 : 1, 6) : C_CARD);
 }
 
 /* While it looks for a signal only this: a lens, and a light that runs. The scan waits while the screen is drawn, so nothing here
@@ -889,6 +947,14 @@ static void enter(void)
 	s_zone = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, 1);
 	s_input = (const InputFeature_t *)SYS_Feature(SYS_FEATURE_INPUT, 1);
 	s_launch = (const LaunchFeature_t *)SYS_Feature(SYS_FEATURE_LAUNCH, 1);
+	s_light = (const LightFeature_t *)SYS_Feature(SYS_FEATURE_LIGHT, 2);
+	s_store = (const StorageFeature_t *)SYS_Feature(SYS_FEATURE_STORE, 1);
+	if (!s_save && s_store) {
+		uint8_t n;
+		if (s_store->load(NIGHT_KEY, &n, 1) == 1u)
+			s_night = n == 1u;
+	}
+	s_lit = false;
 	s_own_hash = s_input && s_input->claim(INPUT_BIT(KEY_HASH));
 	s_down = 255;
 	s_may_hold = s_f = s_go = false;
@@ -903,7 +969,7 @@ static void enter(void)
 	s_level_ms = 1000;
 }
 
-static void leave(void) {}
+static void leave(void) { keep(); }
 
 static AppsResult_t key(KEY_Code_t k)
 {
@@ -986,6 +1052,10 @@ static AppsResult_t tick(bool full)
 	hold_tick();
 	if (s_go)
 		return APPS_EXIT;
+	if (s_night && !s_lit)
+		light();
+	if (s_save && st != 2u && (s_save_ms = (uint16_t)(s_save_ms + APP_TICK_MS)) >= 1000u)
+		keep();
 	if (s_note_ms && !(s_note_ms = (uint16_t)(s_note_ms > APP_TICK_MS ? s_note_ms - APP_TICK_MS : 0)))
 		s_draw = true;
 	if (typing() && (s_type_ms = (uint16_t)(s_type_ms + APP_TICK_MS)) >= 1500u) {
@@ -1035,4 +1105,4 @@ static AppsResult_t tick(bool full)
 static bool own_rx(void) { return true; }        /* a signal does not put the call bar over it: it says so itself */
 
 USER_APP_FULL("MAXI HOME", enter, key, tick, leave, false, true,
-	"*  NEXT ZONE\nHOLD *  KEY LOCK\nHOLD #  SCAN\n0  SKIP IT, IN A SCAN\nHOLD, OR # THEN KEY:\n1 STEP  2 A/B\n3 VFO/CH  4 FCOPY\n5 SPECTRUM  6 POWER\n7 CH IN SCAN OR NOT\n9 HOLD: MONITOR\n0 FM RADIO\n# UP/DN  SQUELCH\n=  MONITOR", own_rx);
+	"*  NEXT ZONE\nHOLD *  KEY LOCK\nHOLD #  SCAN\n0  SKIP IT, IN A SCAN\nHOLD, OR # THEN KEY:\n1 STEP  2 A/B\n3 VFO/CH  4 FCOPY\n5 SPECTRUM  6 POWER\n7 CH IN SCAN OR NOT\n8 NIGHT OR DAY\n9 HOLD: MONITOR\n0 FM RADIO\n# UP/DN  SQUELCH\n=  MONITOR", own_rx);
