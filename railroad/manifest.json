@@ -1,13 +1,13 @@
 {
   "name": "RAILROAD",
   "title": "Railroad",
-  "version": "1.1",
+  "version": "1.2",
+  "news": "The HOTD/EOTD data screen has been verified on a radio.",
   "author": "@TrimbleSoftware",
   "category": "Listen",
-  "description": "The analog railroad channels of the Association of American Railroads, 001-097 and 107-196. Scans them for a train talking, with the radio's own squelch. Receive only; NXDN digital channels can't be heard.",
+  "description": "The analog railroad channels of the Association of American Railroads, 001-097 and 107-196. Scans them for a train talking, with the radio's own squelch, and skips the channels you mark. A second screen shows end-of-train and head-of-train (EOTD/HOTD) data, no wire needed. Receive only; NXDN digital channels can't be heard. Read the manual: https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/main/railroad",
   "source": "railroad.c",
   "picture": "railroad.png",
   "needs": "SYS_Feature",
-  "system": "1.0.22",
-  "news": "The scan no longer skips channels. UP and DOWN change its direction."
+  "system": "1.0.22"
 }
