@@ -72,7 +72,6 @@ is there. **MENU > SYSTEM > RX AUDIO** (AUTO) can set the input by hand. Systems
 | [MPT 1327](mpt1327) | **Test.** An MPT 1327 control channel through the radio chip's modem; receive only | Listen |
 | [NXDN](nxdn) | NXDN48 and NXDN96 calls with voice; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [P25](p25) | **Tested on real radios.** P25 Phase 1 calls with voice; receive only; **no voice on the speaker without the wire mod** | Listen |
-| [P25 TRX](p25trx) | **Experimental. Works on the NRF radio; never tested on NRFB.** P25 Phase 1 receive, and talk from its [web page](p25trx/web): the phone encodes your voice and the radio sends it, with your NAC, talkgroup and radio ID. Voice on the speaker needs the wire mod; with Listen on it goes to the phone. It transmits | Digital |
 | [P25-P2](p25p2) | experimental: P25 Phase 2 calls with voice, followed from a site's control channel; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [DMR-E](dmre) | experimental: DMR calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |
 | [DPMR-E](dpmre) | experimental: dPMR calls, encrypted ones too **with a key you put in** (your own radios, or a system whose owner gave you the key); no key is guessed; receive only; **no voice on the speaker without the wire mod** | Listen |
