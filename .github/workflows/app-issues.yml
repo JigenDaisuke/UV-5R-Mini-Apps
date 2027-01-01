@@ -21,7 +21,7 @@ jobs:
     # the script's own labels start no new run (GITHUB_TOKEN); a person's do
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: node .github/scripts/app-issues.mjs
         env:
           GH_TOKEN: ${{ github.token }}
