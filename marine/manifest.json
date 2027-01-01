@@ -1,13 +1,14 @@
 {
   "name": "MARINE",
   "title": "Marine",
-  "version": "1.4",
+  "version": "1.5",
+  "author": "@TrimbleSoftware",
   "category": "Listen",
-  "description": "The marine channels, ship and coast side. Scans them for a station talking, with the radio's squelch. Receive only.",
+  "description": "The marine channels, ship and coast side. Scans them for a station talking, with the radio's squelch. Receive only. Skips the channels you mark. Read the manual: https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/main/marine",
   "system": "1.0.22",
   "id": 21,
   "source": "marine.c",
   "picture": "marine.png",
-  "news": "Scans the channels like RAILROAD: * scans. Channel 16 is now on MENU.",
+  "news": "MENU skips a channel in the scan. Channel 16 is now on V/M.",
   "needs": "SYS_Feature"
 }

@@ -3,12 +3,17 @@
 The VHF marine channels on the UV-5R Mini, ship and coast side, using the radio's squelch setting.
 An app for [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). The app's own channel screen is receive only.
 
-> **Status:** Version 1.4 tested on real radio hardware "UV5RMINI NRF V0.26, Hardware:V1.0".
+[RAILROAD](../railroad) is a sister app to MARINE.
+
+> **Status:** Version 1.5 tested on real radio hardware "UV5RMINI NRF V0.26, Hardware:V1.0".
+
+![Three MARINE screens: the scan holding on channel 12, a channel being typed, and channel 12 just skipped](marine-screens.png)
 
 ## What is new
 
-- **Scanning**, working like the [RAILROAD](../railroad) app's. The app now opens scanning, starting with channel 16.
-- `*` starts and stops the scan. **Channel 16 moved to MENU.**
+- **Skipping channels in the scan** with `MENU`. **Channel 16 moved to `V/M`.**
+- **Scanning**. The app now opens scanning, starting with channel 16.
+- `*` starts and stops the scan.
 - While the app is open, calls on the radio's selected side do not come through.
 
 ## Scan
@@ -20,6 +25,19 @@ An app for [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). Th
 - It leaves out channel 70 (digital calling) and, on the coast side, 87 and 88 (AIS data).
 - It gives channel 16 no priority: a call on 16 is heard only when the scan reaches it.
 - It needs a squelch of 1 to 9. At 0 the squelch is always open, so the app shows `SQ0 NO SCAN`.
+
+## Skipping channels
+
+- **One channel:** stop on it, or wait until the scan holds on it, and press `MENU`. From a signal, the scan then goes on.
+  Press `MENU` on it again to put it back. While the scan runs between channels, `MENU` only says `STOP FIRST`.
+- **All channels:** hold `MENU` for 1 second. If any channel is skipped, every skip is cleared. If none is, all are skipped.
+- **Only a few channels:** clear all skips, hold `MENU` to skip all, then go to each channel you want and press `MENU`.
+- A skipped channel shows in gray with `SKIPPED`. You can still tune it by hand and hear it.
+- A skip applies to both the ship and coast sides of the channel. Data channels show `DATA CHAN`: they are never scanned.
+- If every channel is skipped, `*` shows `ALL SKIPPED` and does not scan.
+- Skips are kept when you leave the app or turn the radio off. They are saved 5 seconds after the last change, or when you
+  leave the app. A change made right after a save, followed by leaving within 5 seconds, can be lost. With squelch 0 they
+  are saved only when you leave the app.
 
 ## Needs
 
@@ -34,7 +52,7 @@ An app for [Open-UV5R-Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini). Th
 4. Connect the radio by cable or Bluetooth, then click **Build and install**.
 
 On the radio it is under **MENU → APPS** as **MARINE**. If you have the original MARINE installed, check that this
-one replaced it (the app's version should read 1.4).
+one replaced it (the app's version should read 1.5).
 
 ## Keys
 
@@ -43,7 +61,9 @@ one replaced it (the app's version should read 1.4).
 | `0` to `9` | two digits pick a channel (`06`, `16`, `72`), or one and a wait of 1.5 seconds |
 | `UP` / `DN` | next or previous channel; while scanning, the direction of the scan |
 | `*` | start the scan, stop it, or go on from a signal |
-| `MENU` | channel 16, and stop scanning |
+| `MENU` | skip this channel in the scan, or stop skipping it |
+| `MENU` held 1 second | all channels: clear every skip if there are any, otherwise skip all of them |
+| `V/M` | channel 16, and stop scanning |
 | `=`, tapped | stop the scan and switch between the ship and coast (shore) frequency, on release |
 | `=`, held 1 second | stop the scan and monitor: squelch open until you let go |
 | `EXIT` | cancel a half-typed channel, or leave the app |
